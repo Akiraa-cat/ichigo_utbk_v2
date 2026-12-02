@@ -1,5 +1,5 @@
 import { createError, defineEventHandler, readBody } from 'h3'
-import { callAppsScript } from '../../utils/apps-script.js'
+import { executeAppAction } from '../../services/app-data'
 
 const IMPORT_LIMITS = {
   MAX_ROWS: 500,
@@ -59,14 +59,12 @@ export default defineEventHandler(async (event) => {
     }))
 
     const backendStartedAt = Date.now()
-    const result = await callAppsScript(event, 'bulkImportVocabularyBatch', {
+    const result = await executeAppAction('bulkImportVocabularyBatch', {
       import_id: importId,
       request_id: requestId,
       batch_number: batchNumber,
       total_rows: totalRows,
       items,
-    }, 'POST', {
-      timeoutMessage: 'Waktu impor batch habis; hasil batch belum terkonfirmasi. Periksa status sebelum melanjutkan.',
     })
     outcome = 'success'
     console.info('[VOCAB-IMPORT]', JSON.stringify({

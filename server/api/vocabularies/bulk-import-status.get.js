@@ -1,5 +1,5 @@
 import { createError, defineEventHandler, getQuery } from 'h3'
-import { callAppsScript } from '../../utils/apps-script.js'
+import { executeAppAction } from '../../services/app-data'
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const MAX_BATCH_NUMBER = 20
@@ -15,7 +15,7 @@ export default defineEventHandler(async (event) => {
   }
 
   try {
-    const result = await callAppsScript(event, 'getVocabularyImportBatchStatus', {
+    const result = await executeAppAction('getVocabularyImportBatchStatus', {
       import_id: importId,
       batch_number: batchNumber,
     })

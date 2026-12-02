@@ -8,7 +8,6 @@ export default defineNuxtConfig({
   css: ['~/assets/css/main.css'],
   components: [{ path: '~/components', pathPrefix: false }],
   runtimeConfig: {
-    appsScriptUrl: process.env.APPS_SCRIPT_URL || '',
     public: {},
   },
   nitro: {

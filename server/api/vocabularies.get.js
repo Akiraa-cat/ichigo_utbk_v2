@@ -1,5 +1,5 @@
 import { createError, defineEventHandler, getQuery } from 'h3'
-import { callAppsScript } from '../utils/apps-script.js'
+import { executeAppAction } from '../services/app-data'
 
 export default defineEventHandler(async (event) => {
   const query = getQuery(event)
@@ -23,11 +23,11 @@ export default defineEventHandler(async (event) => {
   if (!Number.isInteger(perPage) || perPage < 1 || perPage > 100) throw createError({ statusCode: 400, statusMessage: 'Parameter per_page tidak valid.' })
   if (!['word', 'created_at'].includes(sort)) throw createError({ statusCode: 400, statusMessage: 'Parameter sort tidak valid.' })
 
-  const data = await callAppsScript(event, 'listVocabularies', {
+  const data = await executeAppAction('listVocabularies', {
     language, search, letter, page, per_page: perPage, sort,
   })
   if (!data || !Array.isArray(data.items) || !Array.isArray(data.items)) {
-    throw createError({ statusCode: 502, statusMessage: 'Google Apps Script mengirim daftar vocabulary dengan format tidak sesuai.' })
+    throw createError({ statusCode: 500, statusMessage: 'Database mengirim daftar vocabulary dengan format tidak sesuai.' })
   }
   return data
 })

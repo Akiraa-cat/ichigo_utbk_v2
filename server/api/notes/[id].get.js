@@ -1,5 +1,5 @@
 import { createError, defineEventHandler, getRouterParam } from 'h3'
-import { callAppsScript } from '../../utils/apps-script.js'
+import { executeAppAction } from '../../services/app-data'
 
 export default defineEventHandler(async (event) => {
   const noteId = getRouterParam(event, 'id')
@@ -7,5 +7,5 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 400, statusMessage: 'ID catatan wajib diisi.' })
   }
 
-  return callAppsScript(event, 'getNote', { note_id: noteId })
+  return executeAppAction('getNote', { note_id: noteId })
 })

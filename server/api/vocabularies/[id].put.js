@@ -1,5 +1,5 @@
 import { createError, defineEventHandler, getRouterParam, readBody } from 'h3'
-import { callAppsScript } from '../../utils/apps-script.js'
+import { executeAppAction } from '../../services/app-data'
 
 export default defineEventHandler(async (event) => {
   const id = getRouterParam(event, 'id')
@@ -20,9 +20,9 @@ export default defineEventHandler(async (event) => {
   if (!['VERB', 'NOUN', 'ADJ', 'ADV'].includes(data.part_of_speech)) throw createError({ statusCode: 400, statusMessage: 'Part of speech tidak valid.' })
   if (!Array.isArray(data.synonyms)) throw createError({ statusCode: 400, statusMessage: 'Synonyms harus berupa array.' })
 
-  return callAppsScript(event, 'saveVocabulary', {
+  return executeAppAction('saveVocabulary', {
     vocabulary_id: id,
     data,
     request_id: payload.request_id,
-  }, 'POST')
+  })
 })

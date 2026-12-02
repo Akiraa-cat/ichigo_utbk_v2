@@ -1,5 +1,5 @@
 import { createError, defineEventHandler, getRouterParam, readBody } from 'h3'
-import { callAppsScript } from '../../utils/apps-script.js'
+import { executeAppAction } from '../../services/app-data'
 
 export default defineEventHandler(async (event) => {
   const noteId = getRouterParam(event, 'id')
@@ -8,8 +8,8 @@ export default defineEventHandler(async (event) => {
   }
 
   const payload = await readBody(event)
-  return callAppsScript(event, 'deleteNote', {
+  return executeAppAction('deleteNote', {
     note_id: noteId,
     request_id: payload?.request_id,
-  }, 'POST')
+  })
 })

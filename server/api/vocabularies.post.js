@@ -1,5 +1,5 @@
 import { createError, defineEventHandler, readBody } from 'h3'
-import { callAppsScript } from '../utils/apps-script.js'
+import { executeAppAction } from '../services/app-data'
 
 function validateVocabulary(payload) {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw createError({ statusCode: 400, statusMessage: 'Data vocabulary tidak valid.' })
@@ -22,9 +22,9 @@ function validateVocabulary(payload) {
 export default defineEventHandler(async (event) => {
   const payload = await readBody(event)
   const data = validateVocabulary(payload)
-  return callAppsScript(event, 'saveVocabulary', {
+  return executeAppAction('saveVocabulary', {
     vocabulary_id: '',
     data,
     request_id: payload.request_id,
-  }, 'POST')
+  })
 })

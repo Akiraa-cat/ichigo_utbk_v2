@@ -1,5 +1,5 @@
 import { createError, defineEventHandler, getQuery } from 'h3'
-import { callAppsScript } from '../utils/apps-script.js'
+import { executeAppAction } from '../services/app-data'
 
 export default defineEventHandler(async (event) => {
   const query = getQuery(event)
@@ -36,7 +36,7 @@ export default defineEventHandler(async (event) => {
   }
 
   const perPage = Math.min(10, positiveInteger('per_page', 10))
-  const data = await callAppsScript(event, 'listNotes', {
+  const data = await executeAppAction('listNotes', {
     page: positiveInteger('page', 1),
     per_page: perPage,
     search,
@@ -54,7 +54,7 @@ export default defineEventHandler(async (event) => {
   ) {
     throw createError({
       statusCode: 502,
-      statusMessage: 'Google Apps Script mengirim daftar catatan dengan format yang tidak sesuai.',
+      statusMessage: 'Database mengirim daftar catatan dengan format yang tidak sesuai.',
     })
   }
 

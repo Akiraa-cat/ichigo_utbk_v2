@@ -1,5 +1,5 @@
 import { createError, defineEventHandler, readBody } from 'h3'
-import { callAppsScript } from '../utils/apps-script.js'
+import { executeAppAction } from '../services/app-data'
 
 export default defineEventHandler(async (event) => {
   const payload = await readBody(event)
@@ -26,8 +26,8 @@ export default defineEventHandler(async (event) => {
   }
 
   const { request_id: requestId, ...data } = payload
-  return callAppsScript(event, 'saveNote', {
+  return executeAppAction('saveNote', {
     data,
     request_id: requestId,
-  }, 'POST')
+  })
 })

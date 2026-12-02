@@ -307,7 +307,7 @@ export function useApp() {
   async function requestMutation(action, params) {
     const requestId = getRequestId(action, params)
     const body = { action, ...params, request_id: requestId }
-    const result = await $fetch('/api/apps-script', {
+    const result = await $fetch('/api/mutations', {
       method: 'POST',
       body,
       timeout: 30000,
