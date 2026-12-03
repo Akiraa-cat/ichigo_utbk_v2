@@ -4,7 +4,8 @@ export const VOCABULARY_IMPORT_CONFIG = Object.freeze({
   BATCH_SIZE: 25,
 })
 
-const REQUIRED_HEADERS = ['language', 'word', 'part_of_speech', 'definition']
+const REQUIRED_HEADERS = ['word']
+const VALID_PARTS_OF_SPEECH = ['VERB', 'NOUN', 'ADJ', 'ADV', 'PREP', 'CONJ', 'PRON', 'DET', 'INTERJ', 'PHRASE']
 
 function parseCsvRecords(text) {
   const records = []
@@ -115,30 +116,41 @@ export function parseVocabularyCsv(text) {
     const problems = []
     if (record.values.length !== headers.length) problems.push('Jumlah kolom tidak sesuai header.')
 
-    const language = String(row.language || '').trim().toUpperCase()
+    const hasLanguageHeader = positions.language !== undefined
+    const language = hasLanguageHeader
+      ? String(row.language || '').trim().toUpperCase()
+      : 'EN'
     const word = String(row.word || '').trim()
     const partOfSpeech = String(row.part_of_speech || '').trim().toUpperCase()
     const definition = String(row.definition || '').trim()
+    const translationId = String(row.translation_id || '').trim()
+    const exampleTranslation = String(row.example_translation || '').trim()
     if (!language) problems.push('Language wajib diisi.')
     else if (!['EN', 'ID'].includes(language)) problems.push('Language harus EN atau ID.')
     if (!word) problems.push('Word wajib diisi.')
-    if (!partOfSpeech) problems.push('Part of speech wajib diisi.')
-    else if (!['VERB', 'NOUN', 'ADJ', 'ADV'].includes(partOfSpeech)) {
-      problems.push('Part of speech harus VERB, NOUN, ADJ, atau ADV.')
+    if (language === 'ID') {
+      if (!partOfSpeech) problems.push('Part of speech wajib diisi untuk bahasa ID.')
+      else if (!['VERB', 'NOUN', 'ADJ', 'ADV'].includes(partOfSpeech)) {
+        problems.push('Part of speech harus VERB, NOUN, ADJ, atau ADV.')
+      }
+      if (!definition) problems.push('Definition wajib diisi untuk bahasa ID.')
+    } else if (partOfSpeech && !VALID_PARTS_OF_SPEECH.includes(partOfSpeech)) {
+      problems.push('Part of speech tidak valid.')
     }
-    if (!definition) problems.push('Definition wajib diisi.')
 
     const item = {
       row_number: record.line,
       language,
       word,
       part_of_speech: partOfSpeech,
+      translation_id: translationId,
       definition,
       synonyms: String(row.synonyms || '')
         .split(';')
         .map(value => value.trim())
         .filter(Boolean),
       example_sentence: String(row.example_sentence || '').trim(),
+      example_translation: exampleTranslation,
     }
 
     if (!problems.length) {

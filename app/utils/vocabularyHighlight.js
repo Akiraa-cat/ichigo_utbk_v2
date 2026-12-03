@@ -1,10 +1,10 @@
-export function splitVocabularyText(text, word) {
+export function splitVocabularyText(text, targetPhrase) {
   const source = String(text || '')
-  const term = String(word || '').trim()
-  if (!source || !term) return [source]
+  const term = String(targetPhrase || '').trim()
+  if (!source || !term) return [{ text: source, highlight: false }]
 
   const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  const regex = new RegExp(`(^|[^A-Za-z0-9])(${escaped})(?=$|[^A-Za-z0-9])`, 'gi')
+  const regex = new RegExp(`(^|[^\\p{L}\\p{N}])(${escaped})(?=$|[^\\p{L}\\p{N}])`, 'giu')
   const parts = []
   let lastIndex = 0
   let match
@@ -18,4 +18,23 @@ export function splitVocabularyText(text, word) {
   }
   if (lastIndex < source.length) parts.push({ text: source.slice(lastIndex), highlight: false })
   return parts
+}
+
+export function getExampleTranslationTarget(exampleTranslation, explicitTarget, translationId) {
+  const source = String(exampleTranslation || '')
+  const directTarget = String(explicitTarget || '').trim()
+  if (directTarget && containsPhrase(source, directTarget)) return directTarget
+
+  const matches = [...new Set(
+    String(translationId || '')
+      .split(/[;,\n]/)
+      .map(value => value.trim().replace(/[.!?]+$/, '').trim())
+      .filter(value => value && containsPhrase(source, value)),
+  )]
+  return matches.length === 1 ? matches[0] : ''
+}
+
+function containsPhrase(text, phrase) {
+  const escaped = phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return new RegExp(`(^|[^\\p{L}\\p{N}])${escaped}(?=$|[^\\p{L}\\p{N}])`, 'iu').test(text)
 }

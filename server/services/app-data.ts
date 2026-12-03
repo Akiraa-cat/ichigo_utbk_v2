@@ -7,8 +7,6 @@ import {
   inArray,
   sql,
 } from 'drizzle-orm'
-import type { ExtractTablesWithRelations } from 'drizzle-orm'
-import type { NodePgTransaction } from 'drizzle-orm/node-postgres'
 import type { AnyPgColumn, PgTable } from 'drizzle-orm/pg-core'
 import { createError } from 'h3'
 import { getDatabase } from '../db'
@@ -16,6 +14,14 @@ import { runIdempotentWrite } from '../repositories/request-ledger'
 import { AppError } from '../utils/app-error'
 import { stableJsonStringify } from '../utils/stable-json'
 import { readVocabularyImportState } from '../utils/vocabulary-import-state'
+import {
+  legacyFields,
+  loadVocabulary,
+  mapVocabulary,
+  normalizePartOfSpeech,
+  VOCABULARY_LANGUAGES,
+} from '../utils/vocabulary'
+import type { Database, DatabaseExecutor, Transaction } from '../utils/vocabulary'
 import {
   activityTypes,
   applications,
@@ -29,17 +35,10 @@ import {
   vocabularyImportBatches,
   vocabularySynonyms,
   vocabularies,
-  schema,
 } from '../db/schema'
-
-type Database = ReturnType<typeof getDatabase>
-type Transaction = NodePgTransaction<typeof schema, ExtractTablesWithRelations<typeof schema>>
-type DatabaseExecutor = Database | Transaction
 
 const SUBTEST_CODES = ['PU', 'PPU', 'PBM', 'PK', 'LBI', 'LBE', 'PM']
 const NOTE_CATEGORIES = ['UTBK', 'RANDOM']
-const VOCABULARY_LANGUAGES = ['EN', 'ID']
-const PARTS_OF_SPEECH = ['VERB', 'NOUN', 'ADJ', 'ADV']
 const BATCH_SIZE = 25
 const MAX_IMPORT_ROWS = 500
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -164,12 +163,6 @@ function optionalNumber(value: unknown, field: string, min: number, max: number)
   return parsed
 }
 
-function legacyFields(value: unknown): Record<string, unknown> {
-  return value && typeof value === 'object' && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : {}
-}
-
 function mapApplication(row: typeof applications.$inferSelect) {
   return {
     ...legacyFields(row.legacyData),
@@ -263,21 +256,6 @@ function mapNote(row: typeof notes.$inferSelect, subtests: string[], tryout?: ty
       tryout_name: tryout.tryoutName,
       tryout_date: tryout.tryoutDate,
     } : null,
-  }
-}
-
-function mapVocabulary(row: typeof vocabularies.$inferSelect, synonyms: string[] = []) {
-  return {
-    ...legacyFields(row.legacyData),
-    vocabulary_id: row.vocabularyId,
-    language: row.language,
-    word: row.word,
-    part_of_speech: row.partOfSpeech,
-    definition: row.definition,
-    synonyms,
-    example_sentence: row.exampleSentence || '',
-    created_at: row.createdAt?.toISOString() || '',
-    updated_at: row.updatedAt?.toISOString() || '',
   }
 }
 
@@ -550,40 +528,71 @@ async function saveNote(db: Transaction, input: Record<string, unknown>, request
   return loadNote(db, id)
 }
 
-function validateVocabulary(input: Record<string, unknown>) {
+function validateVocabulary(
+  input: Record<string, unknown>,
+  options: { isUpdate?: boolean } = {},
+) {
   const language = String(input.language || '').trim().toUpperCase()
   const word = String(input.word || '').trim()
   const definition = String(input.definition || '').trim()
-  const partOfSpeech = String(input.part_of_speech || '').trim().toUpperCase()
-  if (!VOCABULARY_LANGUAGES.includes(language)) throw new AppError('Invalid vocabulary language.')
+  const translationId = String(input.translation_id || '').trim()
+  const exampleSentence = String(input.example_sentence || '').trim()
+  const exampleTranslation = String(input.example_translation || '').trim()
+  const exampleTranslationTarget = String(input.example_translation_target || '').trim()
+  const rawPartOfSpeech = String(input.part_of_speech || '').trim()
+  const partOfSpeech = normalizePartOfSpeech(rawPartOfSpeech)
+
+  if (!VOCABULARY_LANGUAGES.includes(language as (typeof VOCABULARY_LANGUAGES)[number])) {
+    throw new AppError('Invalid vocabulary language.')
+  }
   if (!word) throw new AppError('word is required.')
-  if (!definition) throw new AppError('definition is required.')
-  if (!PARTS_OF_SPEECH.includes(partOfSpeech)) throw new AppError('Invalid part_of_speech.')
-  if (!Array.isArray(input.synonyms)) throw new AppError('synonyms must be an array.')
-  const synonyms = [...new Set(input.synonyms.map(value => String(value || '').trim()).filter(Boolean))]
+
+  const isMinimalEnglishCreate = !options.isUpdate && language === 'EN'
+  if (language === 'ID' || options.isUpdate) {
+    if (!definition && !(options.isUpdate && language === 'EN')) {
+      throw new AppError('definition is required.')
+    }
+    if (rawPartOfSpeech && !partOfSpeech) {
+      throw new AppError('Invalid part_of_speech.')
+    }
+    if (language === 'ID' && !partOfSpeech) {
+      throw new AppError('Invalid part_of_speech.')
+    }
+  } else if (rawPartOfSpeech && !partOfSpeech) {
+    throw new AppError('Invalid part_of_speech.')
+  }
+
+  const rawSynonyms = input.synonyms === undefined || input.synonyms === null ? [] : input.synonyms
+  if (!Array.isArray(rawSynonyms)) throw new AppError('synonyms must be an array.')
+  const synonyms = [...new Set(rawSynonyms.map(value => String(value || '').trim()).filter(Boolean))]
+
+  const hasCompleteEnrichment = Boolean(
+    partOfSpeech &&
+    definition &&
+    translationId &&
+    exampleSentence &&
+    exampleTranslation,
+  )
+  const autoEnrich = input.auto_enrich !== false && language === 'EN' && !hasCompleteEnrichment
+
   return {
     language,
     word,
     wordKey: word.normalize('NFC').toLowerCase(),
-    definition,
-    partOfSpeech,
-    exampleSentence: String(input.example_sentence || '').trim(),
+    definition: definition || null,
+    translationId: translationId || null,
+    partOfSpeech: isMinimalEnglishCreate ? partOfSpeech : (partOfSpeech || null),
+    exampleSentence: exampleSentence || null,
+    exampleTranslation: exampleTranslation || null,
+    exampleTranslationTarget: exampleTranslationTarget || null,
     synonyms,
+    autoEnrich,
   }
 }
 
-async function loadVocabulary(db: DatabaseExecutor, vocabularyId: string) {
-  const [row] = await db.select().from(vocabularies)
-    .where(eq(vocabularies.vocabularyId, vocabularyId)).limit(1)
-  if (!row) throw new AppError('Vocabulary not found.')
-  const relations = await db.select().from(vocabularySynonyms)
-    .where(eq(vocabularySynonyms.vocabularyId, vocabularyId))
-    .orderBy(asc(vocabularySynonyms.sortOrder))
-  return mapVocabulary(row, relations.map((relation: typeof vocabularySynonyms.$inferSelect) => relation.synonym))
-}
-
 async function saveVocabulary(db: Transaction, vocabularyId: string | undefined, input: Record<string, unknown>) {
-  const data = validateVocabulary(input)
+  const isUpdate = Boolean(String(vocabularyId || '').trim())
+  const data = validateVocabulary(input, { isUpdate })
   const id = String(vocabularyId || '').trim() || randomUUID()
   const [existing] = await db.select().from(vocabularies)
     .where(eq(vocabularies.vocabularyId, id)).limit(1)
@@ -592,14 +601,24 @@ async function saveVocabulary(db: Transaction, vocabularyId: string | undefined,
     .where(and(eq(vocabularies.language, data.language), eq(vocabularies.wordKey, data.wordKey))).limit(1)
   if (duplicate && duplicate.vocabularyId !== id) throw new AppError('Duplicate vocabulary')
   const now = new Date()
+  const enrichmentStatus = existing
+    ? existing.enrichmentStatus
+    : (data.autoEnrich ? 'pending' : 'completed')
   const values = {
     vocabularyId: id,
     language: data.language,
     word: data.word,
     wordKey: data.wordKey,
     partOfSpeech: data.partOfSpeech,
+    translationId: data.translationId,
     definition: data.definition,
     exampleSentence: data.exampleSentence,
+    exampleTranslation: data.exampleTranslation,
+    exampleTranslationTarget: data.exampleTranslationTarget,
+    enrichmentStatus,
+    enrichedAt: existing?.enrichedAt ?? (enrichmentStatus === 'completed' ? now : null),
+    enrichmentModel: existing?.enrichmentModel ?? null,
+    enrichmentError: existing ? existing.enrichmentError : null,
     updatedAt: now,
     legacyData: existing?.legacyData || {},
   }
@@ -620,7 +639,9 @@ async function saveVocabulary(db: Transaction, vocabularyId: string | undefined,
 
 async function listVocabularies(db: Database, query: Record<string, unknown>) {
   const language = String(query.language || 'EN').trim().toUpperCase()
-  if (!VOCABULARY_LANGUAGES.includes(language)) throw new AppError('Invalid vocabulary language.')
+  if (!VOCABULARY_LANGUAGES.includes(language as (typeof VOCABULARY_LANGUAGES)[number])) {
+    throw new AppError('Invalid vocabulary language.')
+  }
   const search = String(query.search || '').trim()
   const letter = String(query.letter || '').trim().toUpperCase()
   if (letter && !/^[A-Z]$/.test(letter)) throw new AppError('Invalid letter filter.')
@@ -630,6 +651,7 @@ async function listVocabularies(db: Database, query: Record<string, unknown>) {
   const relations = allRows.length
     ? await db.select().from(vocabularySynonyms)
       .where(inArray(vocabularySynonyms.vocabularyId, allRows.map(row => row.vocabularyId)))
+      .orderBy(asc(vocabularySynonyms.sortOrder))
     : []
   const synonyms = new Map<string, string[]>()
   for (const relation of relations) {
@@ -642,15 +664,25 @@ async function listVocabularies(db: Database, query: Record<string, unknown>) {
     const first = word.trim().charAt(0).toUpperCase()
     return /^[A-Z]$/.test(first) ? first : '#'
   }
+  let pendingEnrichmentCount = 0
   for (const item of allRows) {
     const alphabet = alphabetOf(item.word)
     if (alphabetCounts[alphabet] !== undefined) alphabetCounts[alphabet]++
+    if (item.language === 'EN' && (item.enrichmentStatus === 'pending' || item.enrichmentStatus === 'failed')) {
+      pendingEnrichmentCount++
+    }
   }
   const needle = search.toLocaleLowerCase()
   const filtered = allRows.filter((item) => {
     if (letter && alphabetOf(item.word) !== letter) return false
     if (!needle) return true
-    return [item.word, item.definition, ...(synonyms.get(item.vocabularyId) || [])]
+    return [
+      item.word,
+      item.translationId || '',
+      item.definition || '',
+      item.exampleTranslation || '',
+      ...(synonyms.get(item.vocabularyId) || []),
+    ]
       .some(value => value.toLocaleLowerCase().includes(needle))
   }).sort((a, b) => a.word.toLocaleLowerCase().localeCompare(
     b.word.toLocaleLowerCase(), 'id', { numeric: true, sensitivity: 'base' },
@@ -660,7 +692,15 @@ async function listVocabularies(db: Database, query: Record<string, unknown>) {
   const safePage = totalPages ? Math.min(page, totalPages) : 1
   const items = filtered.slice((safePage - 1) * perPage, safePage * perPage)
     .map(item => mapVocabulary(item, synonyms.get(item.vocabularyId) || []))
-  return { items, current_page: safePage, per_page: perPage, total_items: totalItems, total_pages: totalPages, alphabet_counts: alphabetCounts }
+  return {
+    items,
+    current_page: safePage,
+    per_page: perPage,
+    total_items: totalItems,
+    total_pages: totalPages,
+    alphabet_counts: alphabetCounts,
+    pending_enrichment_count: pendingEnrichmentCount,
+  }
 }
 
 async function listNotes(db: Database, query: Record<string, unknown>) {
@@ -815,14 +855,20 @@ async function importVocabularyBatch(db: Transaction, payload: Record<string, un
     try {
       await db.execute(sql.raw('SAVEPOINT vocabulary_import_row'))
       const vocabularyId = randomUUID()
+      const rowEnrichmentStatus = data.autoEnrich ? 'pending' : 'completed'
       await db.insert(vocabularies).values({
         vocabularyId,
         language: data.language,
         word: data.word,
         wordKey: data.wordKey,
         partOfSpeech: data.partOfSpeech,
+        translationId: data.translationId,
         definition: data.definition,
         exampleSentence: data.exampleSentence,
+        exampleTranslation: data.exampleTranslation,
+        exampleTranslationTarget: data.exampleTranslationTarget,
+        enrichmentStatus: rowEnrichmentStatus,
+        enrichedAt: rowEnrichmentStatus === 'completed' ? now : null,
         createdAt: now,
         updatedAt: now,
       })
@@ -836,7 +882,15 @@ async function importVocabularyBatch(db: Transaction, payload: Record<string, un
         })))
       }
       await db.execute(sql.raw('RELEASE SAVEPOINT vocabulary_import_row'))
-      imported.push({ row_number: Number(row.row_number), word: data.word, language: data.language, status: 'imported', reason: '' })
+      imported.push({
+        vocabulary_id: vocabularyId,
+        row_number: Number(row.row_number),
+        word: data.word,
+        language: data.language,
+        enrichment_status: rowEnrichmentStatus,
+        status: 'imported',
+        reason: '',
+      })
       existingKeys.add(key)
     } catch (error) {
       await db.execute(sql.raw('ROLLBACK TO SAVEPOINT vocabulary_import_row'))
@@ -859,6 +913,9 @@ async function importVocabularyBatch(db: Transaction, payload: Record<string, un
   }
 
   errors.sort((a, b) => Number(a.row_number) - Number(b.row_number))
+  const pendingVocabularyIds = imported
+    .filter(item => item.enrichment_status === 'pending' && typeof item.vocabulary_id === 'string')
+    .map(item => String(item.vocabulary_id))
   const result = {
     import_id: importId,
     batch_number: batchNumber,
@@ -869,6 +926,7 @@ async function importVocabularyBatch(db: Transaction, payload: Record<string, un
     total_imported: imported.length,
     total_skipped: errors.filter(item => item.status === 'skipped_duplicate').length,
     total_failed: errors.filter(item => item.status === 'failed_validation' || item.status === 'failed_processing').length,
+    pending_vocabulary_ids: pendingVocabularyIds,
     errors,
   }
   await db.insert(vocabularyImportBatches).values({

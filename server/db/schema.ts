@@ -147,18 +147,33 @@ export const vocabularies = pgTable('vocabularies', {
   language: text('language').notNull(),
   word: text('word').notNull(),
   wordKey: text('word_key').notNull(),
-  partOfSpeech: text('part_of_speech').notNull(),
-  definition: text('definition').notNull(),
+  partOfSpeech: text('part_of_speech'),
+  translationId: text('translation_id'),
+  definition: text('definition'),
   exampleSentence: text('example_sentence'),
+  exampleTranslation: text('example_translation'),
+  exampleTranslationTarget: text('example_translation_target'),
+  enrichmentStatus: text('enrichment_status').notNull().default('pending'),
+  enrichedAt: timestamp('enriched_at', { withTimezone: true, mode: 'date' }),
+  enrichmentModel: text('enrichment_model'),
+  enrichmentError: text('enrichment_error'),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
   legacyData: jsonb('legacy_data').notNull().default({}),
 }, table => [
   uniqueIndex('vocabularies_language_word_key_uq').on(table.language, table.wordKey),
   index('vocabularies_language_idx').on(table.language),
+  index('vocabularies_enrichment_status_idx').on(table.enrichmentStatus),
   index('vocabularies_word_lower_idx').on(sql`lower(${table.word})`),
   check('vocabularies_language_chk', sql`${table.language} in ('EN', 'ID')`),
-  check('vocabularies_pos_chk', sql`${table.partOfSpeech} in ('VERB', 'NOUN', 'ADJ', 'ADV')`),
+  check(
+    'vocabularies_pos_chk',
+    sql`${table.partOfSpeech} is null or ${table.partOfSpeech} in ('VERB', 'NOUN', 'ADJ', 'ADV', 'PREP', 'CONJ', 'PRON', 'DET', 'INTERJ', 'PHRASE')`,
+  ),
+  check(
+    'vocabularies_enrichment_status_chk',
+    sql`${table.enrichmentStatus} in ('pending', 'processing', 'completed', 'failed')`,
+  ),
 ])
 
 export const vocabularySynonyms = pgTable('vocabulary_synonyms', {

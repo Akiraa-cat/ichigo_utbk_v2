@@ -26,3 +26,10 @@ export function getDatabase() {
   }
   return drizzle(pool, { schema })
 }
+
+export async function closeDatabase() {
+  if (!pool) return
+  const currentPool = pool
+  pool = undefined
+  await currentPool.end()
+}

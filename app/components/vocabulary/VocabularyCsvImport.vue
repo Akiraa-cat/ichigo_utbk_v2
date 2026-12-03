@@ -12,6 +12,7 @@ import {
   X,
 } from '@lucide/vue'
 import { parseVocabularyCsv, VOCABULARY_IMPORT_CONFIG } from '~/utils/vocabularyCsv.js'
+import { createRequestId } from '~/utils/requestId.js'
 
 const emit = defineEmits(['imported'])
 const fileInput = ref(null)
@@ -47,6 +48,7 @@ const statusMessage = computed(() => ({
   validating: 'Validating vocabulary...',
   checking: 'Checking the last confirmed batch...',
   importing: 'Importing vocabulary...',
+  enriching: 'Enriching English vocabulary with Gemini AI...',
   almost: 'Almost there!',
   'connection-error': 'Connection interrupted. Your confirmed batches are safe.',
   result: 'Import complete.',
@@ -72,22 +74,16 @@ const resultTotals = computed(() => {
       .filter(item => item.status === 'failed_validation').length,
     total_failed_processing: context.errors
       .filter(item => item.status === 'failed_processing').length,
+    enrich_total: context.enrichTotal,
+    enrich_completed: context.enrichCompleted,
+    enrich_failed: context.pendingEnrichIds.length,
   }
 })
 const unconfirmedRows = computed(() => Math.max(
   0,
   (preview.value?.valid.length || 0) - confirmedRows.value,
 ))
-
-function makeUuid() {
-  if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID()
-  if (!globalThis.crypto?.getRandomValues) throw new Error('Peramban tidak mendukung ID import yang aman.')
-  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16))
-  bytes[6] = (bytes[6] & 0x0f) | 0x40
-  bytes[8] = (bytes[8] & 0x3f) | 0x80
-  const hex = Array.from(bytes, value => value.toString(16).padStart(2, '0')).join('')
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
-}
+const remainingEnrichCount = computed(() => importContext.value?.pendingEnrichIds?.length || 0)
 
 function resetImportState() {
   file.value = null
@@ -146,7 +142,7 @@ function removeFile() {
 function startImport() {
   if (!preview.value?.valid.length || isImporting.value) return
   importContext.value = {
-    importId: makeUuid(),
+    importId: createRequestId(),
     requestIds: [],
     nextBatch: 0,
     imported: 0,
@@ -154,6 +150,10 @@ function startImport() {
     failed: 0,
     backendValid: 0,
     errors: [],
+    pendingEnrichIds: [],
+    enrichTotal: 0,
+    enrichCompleted: 0,
+    enrichError: '',
     localDuplicateCount: preview.value.errors.filter(item => item.status === 'skipped_duplicate').length,
     localFailedCount: preview.value.errors.filter(item => item.status === 'failed_validation').length,
   }
@@ -166,7 +166,7 @@ function startImport() {
 
 async function requestBatch(batchNumber, items, checkStatus) {
   const context = importContext.value
-  if (!context.requestIds[batchNumber]) context.requestIds[batchNumber] = makeUuid()
+  if (!context.requestIds[batchNumber]) context.requestIds[batchNumber] = createRequestId()
   if (checkStatus) {
     let status
     try {
@@ -235,9 +235,21 @@ async function sendBatches({ checkStatus = false } = {}) {
       context.failed += Number(response.total_failed || 0)
       context.backendValid += Number(response.total_valid || 0)
       context.errors.push(...response.errors)
+      if (Array.isArray(response.pending_vocabulary_ids)) {
+        for (const id of response.pending_vocabulary_ids) {
+          if (id && !context.pendingEnrichIds.includes(id)) {
+            context.pendingEnrichIds.push(id)
+          }
+        }
+        context.enrichTotal = Math.max(context.enrichTotal, context.pendingEnrichIds.length + context.enrichCompleted)
+      }
       confirmedRows.value += Number(response.total_received)
       context.nextBatch++
       phase.value = 'validating'
+    }
+
+    if (context.pendingEnrichIds.length > 0) {
+      await runEnrichmentChunks()
     }
 
     phase.value = 'almost'
@@ -248,6 +260,58 @@ async function sendBatches({ checkStatus = false } = {}) {
     phase.value = 'connection-error'
     fileError.value = error?.data?.statusMessage || error?.statusMessage ||
       error?.message || 'Batch belum dapat dikonfirmasi. Ulangi batch yang sama dengan aman.'
+    importResult.value = resultTotals.value
+  } finally {
+    isImporting.value = false
+  }
+}
+
+async function runEnrichmentChunks() {
+  const context = importContext.value
+  if (!context || !context.pendingEnrichIds.length) return
+  phase.value = 'enriching'
+  context.enrichError = ''
+  const ENRICH_CHUNK_SIZE = 6
+  const queue = [...context.pendingEnrichIds]
+
+  for (let offset = 0; offset < queue.length; offset += ENRICH_CHUNK_SIZE) {
+    const chunk = queue.slice(offset, offset + ENRICH_CHUNK_SIZE)
+    const response = await $fetch('/api/vocabularies/enrich-batch', {
+      method: 'POST',
+      body: { vocabulary_ids: chunk, limit: chunk.length },
+      timeout: 90000,
+    })
+    const completedIds = new Set(
+      (response?.items || [])
+        .filter(item => item.enrichment_status === 'completed')
+        .map(item => String(item.vocabulary_id)),
+    )
+    context.enrichCompleted += completedIds.size
+    context.pendingEnrichIds = context.pendingEnrichIds.filter(id => !completedIds.has(String(id)))
+
+    if (response?.rate_limited) {
+      context.enrichError = 'Batas permintaan (rate limit) Gemini API tercapai. Sebagian kosakata yang berhasil sudah tersimpan; lanjutkan enrichment untuk sisanya.'
+      break
+    }
+    if (response?.failed) {
+      const failedItem = (response.items || []).find(item => item.enrichment_status === 'failed')
+      context.enrichError = failedItem?.enrichment_error || 'Sebagian kosakata gagal diperkaya; kamu bisa melanjutkan retry untuk sisanya.'
+    }
+  }
+}
+
+async function retryEnrichment() {
+  if (isImporting.value || !remainingEnrichCount.value) return
+  isImporting.value = true
+  fileError.value = ''
+  try {
+    await runEnrichmentChunks()
+    importResult.value = resultTotals.value
+    phase.value = 'result'
+    emit('imported')
+  } catch (error) {
+    phase.value = 'connection-error'
+    fileError.value = error?.data?.statusMessage || error?.statusMessage || error?.message || 'Enrichment belum dapat dilanjutkan.'
     importResult.value = resultTotals.value
   } finally {
     isImporting.value = false
@@ -276,7 +340,7 @@ function openErrors() {
       <div class="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 class="font-condensed text-xl font-bold uppercase text-ink">Import Vocabulary via CSV</h2>
-          <p class="mt-1 max-w-lg text-sm text-ink-muted">Impor sampai 500 baris sekaligus. Periksa preview dan validasi sebelum mengirim data.</p>
+          <p class="mt-1 max-w-lg text-sm text-ink-muted">Impor sampai 500 baris sekaligus. Untuk bahasa EN, cukup kolom <code class="font-bold">word</code> (atau lengkap) dan Gemini AI akan memperkaya detailnya otomatis.</p>
         </div>
         <a href="/templates/vocabulary-template.csv" download="vocabulary-template.csv" class="inline-flex h-10 shrink-0 items-center gap-2 rounded-lg border-2 border-ink bg-manga-red-soft px-3 text-xs font-bold uppercase text-manga-red-dark manga-shadow-sm">
           <Download class="h-4 w-4" /> Template CSV
@@ -357,8 +421,8 @@ function openErrors() {
                 <tr v-for="row in previewRows" :key="`${row.row_number}-${row.word}`" class="border-t border-ink/10">
                   <td class="px-3 py-2 font-bold text-ink">{{ row.word }}</td>
                   <td class="px-3 py-2">{{ row.language }}</td>
-                  <td class="px-3 py-2">{{ row.part_of_speech }}</td>
-                  <td class="max-w-[240px] truncate px-3 py-2">{{ row.definition }}</td>
+                  <td class="px-3 py-2">{{ row.part_of_speech || 'Auto (AI)' }}</td>
+                  <td class="max-w-[240px] truncate px-3 py-2">{{ row.definition || 'Auto-enriched by Gemini AI' }}</td>
                   <td class="px-3 py-2 text-center">{{ row.synonyms.length }}</td>
                 </tr>
               </tbody>
@@ -435,7 +499,10 @@ function openErrors() {
               <span>{{ confirmedRows }} / {{ preview?.valid.length || 0 }} data terkonfirmasi</span>
               <span>{{ progress }}%</span>
             </div>
-            <p v-if="importContext" class="mt-1 text-[11px] font-bold uppercase tracking-wide text-ink-muted">
+            <p v-if="importContext && phase === 'enriching'" class="mt-1 text-[11px] font-bold uppercase tracking-wide text-primary">
+              Gemini AI Enrichment: {{ importContext.enrichCompleted }} / {{ importContext.enrichTotal }} selesai
+            </p>
+            <p v-else-if="importContext" class="mt-1 text-[11px] font-bold uppercase tracking-wide text-ink-muted">
               Batch {{ activeBatch }} / {{ totalBatches }}
             </p>
             <div class="mt-2 h-3 overflow-hidden rounded-full border border-ink bg-paper">
@@ -465,16 +532,24 @@ function openErrors() {
               <div class="rounded-lg border border-ink/15 bg-paper p-3"><p class="text-[10px] font-bold uppercase text-ink-muted">Dilewati · duplikat</p><p class="font-condensed text-2xl font-bold text-ink-muted">{{ importResult?.total_skipped }}</p></div>
               <div class="rounded-lg border border-primary/25 bg-manga-red-soft p-3"><p class="text-[10px] font-bold uppercase text-manga-red-dark">Validasi gagal</p><p class="font-condensed text-2xl font-bold text-manga-red-dark">{{ importResult?.total_failed_validation }}</p></div>
               <div class="rounded-lg border border-primary/25 bg-manga-red-soft p-3"><p class="text-[10px] font-bold uppercase text-manga-red-dark">Proses gagal</p><p class="font-condensed text-2xl font-bold text-manga-red-dark">{{ importResult?.total_failed_processing }}</p></div>
+              <div v-if="importResult?.enrich_total" class="rounded-lg border border-tertiary/30 bg-tertiary-fixed p-3"><p class="text-[10px] font-bold uppercase text-on-tertiary-fixed">Enrichment AI selesai</p><p class="font-condensed text-2xl font-bold text-on-tertiary-fixed">{{ importResult?.enrich_completed }} / {{ importResult?.enrich_total }}</p></div>
             </div>
+            <p v-if="importContext?.enrichError && remainingEnrichCount" class="mt-3 rounded-lg border border-error/30 bg-error-container p-3 text-xs text-on-error-container" role="alert">
+              {{ importContext.enrichError }}
+            </p>
             <p v-if="unconfirmedRows" class="mt-3 rounded-lg border border-primary/25 bg-manga-red-soft p-3 text-sm text-manga-red-dark">
               {{ unconfirmedRows }} baris belum terkonfirmasi; proses dapat dilanjutkan dengan aman.
+            </p>
+            <p v-else-if="remainingEnrichCount" class="mt-3 rounded-lg border border-primary/25 bg-manga-red-soft p-3 text-sm text-manga-red-dark">
+              {{ remainingEnrichCount }} kosakata belum selesai diperkaya; tekan Lanjutkan Enrichment tanpa memproses ulang yang sudah selesai.
             </p>
           </template>
 
           <div class="mt-5 flex flex-col gap-2 sm:flex-row sm:justify-end">
             <button v-if="(importResult?.errors?.length || 0) && phase === 'result'" type="button" class="h-10 rounded-lg border border-ink/30 bg-paper px-3 text-xs font-bold uppercase text-ink" @click="openErrors">View errors ({{ importResult.errors.length }})</button>
-            <button v-if="phase === 'result' && !unconfirmedRows" type="button" class="inline-flex h-10 items-center justify-center gap-2 rounded-lg border-2 border-ink bg-primary px-4 text-xs font-bold uppercase text-on-primary manga-shadow-sm" @click="closeResult"><Check class="h-4 w-4" /> Done</button>
+            <button v-if="phase === 'result' && !unconfirmedRows && !remainingEnrichCount" type="button" class="inline-flex h-10 items-center justify-center gap-2 rounded-lg border-2 border-ink bg-primary px-4 text-xs font-bold uppercase text-on-primary manga-shadow-sm" @click="closeResult"><Check class="h-4 w-4" /> Done</button>
             <button v-if="unconfirmedRows && !isImporting" type="button" class="inline-flex h-10 items-center justify-center gap-2 rounded-lg border-2 border-ink bg-primary px-4 text-xs font-bold uppercase text-on-primary manga-shadow-sm" @click="retryImport"><RefreshCw class="h-4 w-4" /> Lanjutkan impor</button>
+            <button v-else-if="remainingEnrichCount && !isImporting" type="button" class="inline-flex h-10 items-center justify-center gap-2 rounded-lg border-2 border-ink bg-primary px-4 text-xs font-bold uppercase text-on-primary manga-shadow-sm" @click="retryEnrichment"><RefreshCw class="h-4 w-4" /> Lanjutkan Enrichment ({{ remainingEnrichCount }})</button>
             <button v-if="phase === 'result' && !unconfirmedRows" type="button" class="h-10 rounded-lg border-2 border-ink bg-surface px-4 text-xs font-bold uppercase text-ink" :disabled="isImporting" @click="resetImportState">Import another file</button>
           </div>
         </div>

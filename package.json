@@ -12,9 +12,11 @@
     "build": "nuxt build",
     "preview": "nuxt preview",
     "typecheck": "nuxt typecheck",
+    "test": "tsx scripts/test-vocabulary-enrichment.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:check": "tsx scripts/check-database.ts",
+    "db:sync-vocabulary-enrichment": "tsx scripts/sync-vocabulary-enrichment.ts",
     "db:import": "tsx scripts/import-google-sheets.ts"
   },
   "dependencies": {

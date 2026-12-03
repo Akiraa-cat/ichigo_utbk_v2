@@ -17,8 +17,8 @@ by Nuxt Server API and stored in PostgreSQL through Drizzle ORM. The former
 
 See [docs/database-migration.md](./docs/database-migration.md) for the source
 sheet inventory, export instructions, migration safety, and recovery procedure.
-No production export or database connection has been supplied yet, so the data
-migration has not been run or verified.
+The historical spreadsheet import remains separate from the runtime PostgreSQL
+database and must be audited before it is applied to any target database.
 
 ## Server and database
 
@@ -40,12 +40,20 @@ Schema and connectivity commands:
 | `npm run db:generate -- --name <name>` | Generate a versioned Drizzle migration |
 | `npm run db:migrate` | Apply committed Drizzle migrations |
 | `npm run db:check` | Verify connection and migration history without printing credentials |
+| `npm run db:sync-vocabulary-enrichment` | Audit enrichment completeness without changing data |
+| `npm run db:sync-vocabulary-enrichment -- --apply` | Resume incremental Gemini enrichment for incomplete English vocabulary |
 | `npm run db:import -- --file <export.xlsx>` | Read-only source audit / import dry run |
 | `npm run db:import -- --file <export.xlsx> --apply` | Explicitly apply an audited export |
 
 Never use `--apply` until the export, schema/row report, database target, and
 operator approval have all been reviewed. The importer does not delete or
 overwrite records and archives all source sheet rows in `legacy_sheet_rows`.
+
+The vocabulary enrichment sync requires `GEMINI_API_KEY` in the server
+environment and the latest database migrations. It only enriches incomplete
+English entries, preserves existing vocabulary IDs and valid synonym relations,
+and can be rerun after interruption. Indonesian entries are audited using their
+own required fields and are not sent to Gemini.
 
 ## Existing features
 
@@ -61,8 +69,8 @@ The vocabulary CSV UI accepts UTF-8 files up to 2 MB and 500 non-empty rows. It
 previews parsed rows and submits sequential 25-row batches. CSV parsing handles
 quoted cells, commas, newlines, and Unicode; PostgreSQL transactions and unique
 keys protect each batch, preserve synonyms, and report row-level validation or
-duplicate results. These runtime paths have not yet been exercised against a
-configured PostgreSQL database.
+duplicate results. Enrichment, persistence, retry, and CSV batch paths are
+covered by `npm test` when a PostgreSQL connection is configured.
 
 ## Legacy source and backups
 

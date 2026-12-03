@@ -1,7 +1,8 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { ArrowLeft, ArrowRight, ChevronLeft, ChevronRight, Pencil, Plus, Search, Trash2, X } from '@lucide/vue'
-import { splitVocabularyText } from '~/utils/vocabularyHighlight.js'
+import { ArrowLeft, ArrowRight, ChevronLeft, ChevronRight, Pencil, Plus, RefreshCw, Search, Sparkles, Trash2, X } from '@lucide/vue'
+import { getExampleTranslationTarget, splitVocabularyText } from '~/utils/vocabularyHighlight.js'
+import { createRequestId } from '~/utils/requestId.js'
 import { useApp } from '~/composables/useApp'
 
 const { pushToast, askConfirm } = useApp()
@@ -27,6 +28,9 @@ const sheetOpen = ref(false)
 const deleting = ref(false)
 const detailLoading = ref(false)
 const detailError = ref('')
+const retryingIds = ref({})
+const bulkEnriching = ref(false)
+const pendingEnrichmentCount = ref(0)
 const alphabetStickySection = ref(null)
 const vocabularyList = ref(null)
 let alphabetEntries = []
@@ -85,6 +89,7 @@ async function loadData({ keepItems = false } = {}) {
     alphabetCounts.value = first.alphabet_counts || {}
     totalItems.value = first.total_items || 0
     totalPages.value = totalPagesAvailable
+    pendingEnrichmentCount.value = Number(first.pending_enrichment_count || 0)
     window.scrollTo({ top: 0, behavior: 'auto' })
     activeLetter.value = groups.value.find(group => /^[A-Z]$/.test(group.letter))?.letter || ''
     shouldSetupAlphabetTracking = true
@@ -259,8 +264,17 @@ function hasCompleteDetail(item, id) {
   return Boolean(
     item &&
     String(item.vocabulary_id) === String(id) &&
-    ['language', 'word', 'part_of_speech', 'definition', 'example_sentence', 'synonyms']
-      .every(field => Object.prototype.hasOwnProperty.call(item, field)) &&
+    [
+      'language',
+      'word',
+      'part_of_speech',
+      'translation_id',
+      'definition',
+      'example_sentence',
+      'example_translation',
+      'synonyms',
+      'enrichment_status',
+    ].every(field => Object.prototype.hasOwnProperty.call(item, field)) &&
     Array.isArray(item.synonyms)
   )
 }
@@ -281,8 +295,12 @@ async function openDetailById(id) {
     language: language.value,
     word: '',
     part_of_speech: '',
+    translation_id: '',
     definition: '',
     example_sentence: '',
+    example_translation: '',
+    enrichment_status: 'pending',
+    enrichment_error: '',
     synonyms: [],
   }
   const requestSequence = ++detailRequestSequence
@@ -342,7 +360,7 @@ async function deleteSelected() {
     onConfirm: async () => {
       deleting.value = true
       try {
-        await $fetch(`/api/vocabularies/${encodeURIComponent(selected.value.vocabulary_id)}`, { method: 'DELETE', body: { request_id: crypto.randomUUID?.() || undefined } })
+        await $fetch(`/api/vocabularies/${encodeURIComponent(selected.value.vocabulary_id)}`, { method: 'DELETE', body: { request_id: createRequestId() } })
         const deletedId = String(selected.value.vocabulary_id)
         items.value = items.value.filter(item => String(item.vocabulary_id) !== deletedId)
         alphabetEntries = []
@@ -363,17 +381,128 @@ async function deleteSelected() {
     },
   })
 }
+function applyVocabularyUpdate(updated) {
+  if (!updated?.vocabulary_id) return
+  const index = items.value.findIndex(item => String(item.vocabulary_id) === String(updated.vocabulary_id))
+  if (index >= 0) {
+    items.value.splice(index, 1, updated)
+  }
+  if (selected.value && String(selected.value.vocabulary_id) === String(updated.vocabulary_id)) {
+    selected.value = updated
+  }
+  pendingEnrichmentCount.value = items.value.filter(
+    item => item.language === 'EN' && (item.enrichment_status === 'pending' || item.enrichment_status === 'failed'),
+  ).length
+}
+async function retryEnrichment(item) {
+  const id = String(item?.vocabulary_id || '').trim()
+  if (!id || retryingIds.value[id]) return
+  retryingIds.value = { ...retryingIds.value, [id]: true }
+  if (selected.value && String(selected.value.vocabulary_id) === id) {
+    selected.value = { ...selected.value, enrichment_status: 'processing', enrichment_error: '' }
+  }
+  try {
+    const response = await $fetch(`/api/vocabularies/${encodeURIComponent(id)}/enrich`, {
+      method: 'POST',
+      timeout: 35000,
+    })
+    const updated = response?.vocabulary || response
+    applyVocabularyUpdate(updated)
+    if (updated?.enrichment_status === 'completed') {
+      pushToast({ type: 'success', title: 'Enrichment Berhasil', subtitle: `Informasi untuk "${updated.word}" telah diperbarui.` })
+    } else {
+      pushToast({
+        type: 'error',
+        title: 'Enrichment Gagal',
+        subtitle: updated?.enrichment_error || 'Gemini API belum dapat memproses kosakata ini.',
+      })
+    }
+  } catch (error) {
+    const message = error?.data?.statusMessage || error?.statusMessage || error?.message || 'Retry gagal dijalankan.'
+    pushToast({ type: 'error', title: 'Retry Gagal', subtitle: message })
+    await loadData({ keepItems: items.value.length > 0 })
+  } finally {
+    const next = { ...retryingIds.value }
+    delete next[id]
+    retryingIds.value = next
+  }
+}
+async function runPendingBatchEnrichment() {
+  if (bulkEnriching.value) return
+  bulkEnriching.value = true
+  try {
+    const response = await $fetch('/api/vocabularies/enrich-batch', {
+      method: 'POST',
+      body: { limit: 10 },
+      timeout: 90000,
+    })
+    for (const updated of response?.items || []) {
+      applyVocabularyUpdate(updated)
+    }
+    if (typeof response?.remaining_pending === 'number') {
+      pendingEnrichmentCount.value = response.remaining_pending
+    }
+    pushToast({
+      type: response?.failed ? 'info' : 'success',
+      title: 'Batch Enrichment Selesai',
+      subtitle: `${response?.completed || 0} berhasil${response?.failed ? `, ${response.failed} gagal` : ''}.`,
+    })
+    await loadData({ keepItems: items.value.length > 0 })
+  } catch (error) {
+    pushToast({
+      type: 'error',
+      title: 'Batch Enrichment Gagal',
+      subtitle: error?.data?.statusMessage || error?.statusMessage || error?.message || 'Gagal memproses batch.',
+    })
+  } finally {
+    bulkEnrichmenting.value = false
+  }
+}
 function goToEdit() {
   navigateTo(`/vocabularies/tulis?vocabulary_id=${encodeURIComponent(selected.value.vocabulary_id)}`)
 }
 function highlightedParts(sentence) {
   return splitVocabularyText(sentence, selected.value?.word)
 }
+function highlightedTranslationParts(sentence) {
+  return splitVocabularyText(sentence, getExampleTranslationTarget(
+    sentence,
+    selected.value?.example_translation_target,
+    selected.value?.translation_id,
+  ))
+}
 function partOfSpeechLabel(part) {
   if (selected.value?.language === 'ID') {
-    return { VERB: 'KATA KERJA', NOUN: 'KATA BENDA', ADJ: 'KATA SIFAT', ADV: 'KATA KETERANGAN' }[part] || part
+    return {
+      VERB: 'Kata kerja',
+      NOUN: 'Kata benda',
+      ADJ: 'Kata sifat',
+      ADV: 'Kata keterangan',
+    }[part] || part
   }
-  return { VERB: 'VERB', NOUN: 'NOUN', ADJ: 'ADJECTIVE (ADJ.)', ADV: 'ADVERB (ADV.)' }[part] || part
+  return {
+    VERB: 'Verb · Kata kerja',
+    NOUN: 'Noun · Kata benda',
+    ADJ: 'Adjective · Kata sifat',
+    ADV: 'Adverb · Kata keterangan',
+    PREP: 'Preposition · Kata depan',
+    CONJ: 'Conjunction · Kata sambung',
+    PRON: 'Pronoun · Kata ganti',
+    DET: 'Determiner · Penentu',
+    INTERJ: 'Interjection · Kata seru',
+    PHRASE: 'Phrase · Frasa',
+  }[part] || part
+}
+function isItemLoading(item) {
+  const id = String(item?.vocabulary_id || '')
+  return Boolean(retryingIds.value[id]) || item?.enrichment_status === 'pending' || item?.enrichment_status === 'processing'
+}
+function listPreviewText(item) {
+  if (item.language === 'EN' && item.translation_id) return item.translation_id
+  if (item.definition) return item.definition
+  if (isItemLoading(item)) return 'Menghasilkan terjemahan & definisi...'
+  if (item.enrichment_status === 'failed') return item.enrichment_error || 'Enrichment gagal — buka untuk retry.'
+  return ''
 }
 function startSwipe(event) {
   touchStartY.value = event.touches?.[0]?.clientY || 0
@@ -407,6 +536,25 @@ function endSwipe(event) {
         <span class="text-[11px] font-bold uppercase tracking-wide text-ink">Kosakata Tercatat</span>
       </div>
       <span class="rotate-[-3deg] rounded-sm border-b border-ink/50 bg-manga-red-soft px-2 py-1 text-[9px] font-bold text-manga-red-dark">合格必勝</span>
+    </div>
+
+    <div
+      v-if="language === 'EN' && pendingEnrichmentCount > 0"
+      class="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border-2 border-ink bg-manga-red-soft/60 px-3 py-2.5 manga-shadow-sm"
+    >
+      <div class="flex items-center gap-2 text-xs font-bold text-ink">
+        <Sparkles class="h-4 w-4 shrink-0 text-primary" />
+        <span>{{ pendingEnrichmentCount }} kosakata EN menunggu enrichment AI.</span>
+      </div>
+      <button
+        type="button"
+        :disabled="bulkEnriching"
+        class="inline-flex h-8 items-center gap-1.5 rounded-md border-2 border-ink bg-primary px-3 text-[11px] font-bold uppercase text-on-primary manga-shadow-sm disabled:opacity-50"
+        @click="runPendingBatchEnrichment"
+      >
+        <RefreshCw class="h-3.5 w-3.5" :class="{ 'animate-spin': bulkEnriching }" />
+        {{ bulkEnriching ? 'Memproses...' : 'Proses Enrichment' }}
+      </button>
     </div>
 
     <section ref="alphabetStickySection" class="sticky top-0 z-20 -mx-4 mb-4 bg-paper/95 px-4 py-2 backdrop-blur md:mx-0 md:rounded-lg md:border md:border-ink/15 md:p-2">
@@ -447,10 +595,27 @@ function endSwipe(event) {
         </div>
         <button v-for="item in group.items" :key="item.vocabulary_id" :data-vocabulary-letter="group.letter" type="button" class="group mb-2 flex w-full items-center gap-3 rounded-[9px] border border-ink/15 bg-surface px-3 py-3 text-left shadow-[1px_2px_0_rgba(23,23,23,.9)] transition-colors hover:bg-manga-red-soft/20" @click="openDetail(item)">
           <span class="min-w-0 flex-1">
-            <span class="block font-bebas text-[21px] leading-none tracking-[0.025em] text-ink">{{ item.word }}</span>
-            <span class="mt-1 block line-clamp-2 text-[13px] leading-[1.35] text-ink-muted">{{ item.definition }}</span>
+            <span class="flex items-center gap-2">
+              <span class="font-bebas text-[21px] leading-none tracking-[0.025em] text-ink">{{ item.word }}</span>
+              <span v-if="isItemLoading(item)" class="inline-flex items-center gap-1 rounded border border-ink/20 bg-paper px-1.5 py-0.5 text-[9px] font-bold uppercase text-ink-muted">
+                <span class="h-2.5 w-2.5 animate-spin rounded-full border border-primary/30 border-t-primary"></span>
+                Loading
+              </span>
+              <span v-else-if="item.enrichment_status === 'failed'" class="rounded border border-error/40 bg-error-container px-1.5 py-0.5 text-[9px] font-bold uppercase text-on-error-container">
+                Gagal
+              </span>
+            </span>
+            <span class="mt-1 block line-clamp-2 text-[13px] leading-[1.35] text-ink-muted">{{ listPreviewText(item) }}</span>
           </span>
-          <ArrowRight class="h-4 w-4 shrink-0 text-primary/70 transition-transform group-hover:translate-x-0.5" />
+          <button
+            v-if="item.enrichment_status === 'failed' && !isItemLoading(item)"
+            type="button"
+            class="inline-flex h-8 shrink-0 items-center gap-1 rounded-md border-2 border-ink bg-primary px-2.5 text-[10px] font-bold uppercase text-on-primary shadow-[1.5px_1.5px_0_#171717]"
+            @click.stop="retryEnrichment(item)"
+          >
+            <RefreshCw class="h-3 w-3" /> Retry
+          </button>
+          <ArrowRight v-else class="h-4 w-4 shrink-0 text-primary/70 transition-transform group-hover:translate-x-0.5" />
         </button>
       </div>
       <nav class="fixed right-1 top-[42%] z-30 max-h-[calc(100vh-180px)] w-7 -translate-y-1/2 overflow-y-auto rounded-full border border-ink/15 bg-surface/95 p-1 shadow-[0_1px_4px_rgba(23,23,23,.12)] md:absolute md:right-0 md:top-0 md:mt-1 md:max-h-[70vh] md:translate-y-0 md:rounded-md md:p-1" aria-label="Navigasi alfabet">
@@ -481,50 +646,93 @@ function endSwipe(event) {
             </button>
           </header>
 
-          <div v-if="selected.word" class="flex items-end gap-2 pt-3">
-            <h2 class="font-bebas text-[34px] leading-none tracking-[0.04em] text-ink">{{ selected.word }}</h2>
-            <span v-if="selected.part_of_speech" class="mb-[2px] rounded-[5px] border border-ink bg-primary px-2 py-1 text-[9px] font-bold uppercase leading-none text-white">
-              {{ selected.part_of_speech ? partOfSpeechLabel(selected.part_of_speech) : '...' }}
-            </span>
+          <div v-if="selected.word" class="pt-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <h2 class="font-bebas text-[34px] leading-none tracking-[0.04em] text-ink">{{ selected.word }}</h2>
+              <span
+                v-if="isItemLoading(selected)"
+                class="inline-flex items-center gap-1.5 rounded-[5px] border border-ink/30 bg-paper px-2 py-1 text-[10px] font-bold uppercase text-ink-muted"
+              >
+                <span class="h-3 w-3 animate-spin rounded-full border-2 border-primary/25 border-t-primary" aria-hidden="true"></span>
+                Loading
+              </span>
+              <span
+                v-else-if="selected.enrichment_status === 'failed'"
+                class="rounded-[5px] border border-error/40 bg-error-container px-2 py-1 text-[10px] font-bold uppercase text-on-error-container"
+              >
+                Failed
+              </span>
+              <span
+                v-else-if="selected.language === 'EN' && selected.enrichment_status === 'completed'"
+                class="rounded-[5px] border border-tertiary/40 bg-tertiary-fixed px-2 py-1 text-[10px] font-bold uppercase text-on-tertiary-fixed"
+              >
+                Completed
+              </span>
+            </div>
+            <p v-if="selected.part_of_speech" class="mt-1.5 inline-block rounded-[5px] border border-ink bg-primary px-2.5 py-1 text-[11px] font-bold leading-none text-white">
+              {{ partOfSpeechLabel(selected.part_of_speech) }}
+            </p>
           </div>
 
-          <div v-if="detailLoading" class="mt-3 flex items-center gap-2 text-[11px] font-semibold text-ink-muted" role="status" aria-live="polite">
+          <div v-if="detailLoading || isItemLoading(selected)" class="mt-3 flex items-center gap-2 rounded-lg border border-ink/15 bg-paper px-3 py-2.5 text-xs font-semibold text-ink-muted" role="status" aria-live="polite">
             <span class="h-3.5 w-3.5 animate-spin rounded-full border-2 border-primary/25 border-t-primary" aria-hidden="true"></span>
-            Memuat rincian kosakata...
+            {{ detailLoading ? 'Memuat rincian kosakata...' : 'Menghasilkan informasi kosakata dengan Gemini AI...' }}
           </div>
           <div v-else-if="detailError" class="mt-3 flex items-center justify-between gap-3 rounded-md border border-error/25 bg-error-container px-3 py-2 text-xs text-on-error-container" role="alert">
             <span>{{ detailError }}</span>
             <button type="button" class="shrink-0 font-bold underline" @click="openDetailById(selected.vocabulary_id)">Coba Lagi</button>
           </div>
+          <div v-else-if="selected.enrichment_status === 'failed'" class="mt-3 rounded-[7px] border-2 border-ink bg-error-container p-3 text-xs text-on-error-container" role="alert">
+            <p class="font-bold uppercase">Enrichment Gagal</p>
+            <p class="mt-1 leading-relaxed">{{ selected.enrichment_error || 'Gagal menghasilkan informasi kosakata dari Gemini API.' }}</p>
+            <button
+              type="button"
+              class="mt-2.5 inline-flex h-9 items-center gap-1.5 rounded-md border-2 border-ink bg-primary px-3 text-[11px] font-bold uppercase text-on-primary shadow-[2px_2px_0_#171717]"
+              @click="retryEnrichment(selected)"
+            >
+              <RefreshCw class="h-3.5 w-3.5" /> Retry Enrichment
+            </button>
+          </div>
 
           <template v-if="!detailLoading && !detailError">
-          <section class="mt-4 rounded-[7px] border-2 border-ink bg-surface px-3 py-3 shadow-[3px_3px_0_#171717]">
-            <h3 class="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.04em] text-primary">
-              <span aria-hidden="true">▣</span>
-              Definisi Utama ({{ selected.language }})
+          <section v-if="selected.language === 'EN' && selected.translation_id" class="mt-4 rounded-[7px] border-2 border-ink bg-surface px-3 py-3 shadow-[3px_3px_0_#171717]">
+            <h3 class="text-[12px] font-bold text-primary">
+              Terjemahan Indonesia
             </h3>
-            <p class="mt-2 text-[13px] leading-[1.55] text-ink">{{ selected.definition }}</p>
+            <p class="mt-1.5 text-[14px] font-medium leading-[1.55] text-ink">{{ selected.translation_id }}</p>
           </section>
 
-          <section v-if="selected.synonyms?.length" class="mt-4">
-            <div class="mb-2 flex items-center justify-between border-b border-ink/15 pb-1">
-              <h3 class="font-bebas text-[19px] leading-none tracking-[0.04em] text-ink">SINONIM</h3>
-              <span class="text-[8px] font-bold uppercase text-ink-muted">{{ selected.synonyms.length }} Kata</span>
-            </div>
-            <div class="flex flex-wrap gap-2">
-              <span v-for="synonym in selected.synonyms" :key="synonym" class="min-w-[74px] rounded-[6px] border-2 border-ink bg-surface px-3 py-1.5 text-center text-[11px] font-bold leading-none text-ink shadow-[2px_2px_0_#171717]">
-                • {{ synonym }}
-              </span>
-            </div>
+          <section v-if="selected.definition" class="mt-3 rounded-[7px] border-2 border-ink bg-surface px-3 py-3 shadow-[3px_3px_0_#171717]">
+            <h3 class="text-[12px] font-bold text-primary">
+              {{ selected.language === 'EN' ? 'English definition' : 'Definisi Utama (ID)' }}
+            </h3>
+            <p class="mt-1.5 text-[13px] leading-[1.55] text-ink">{{ selected.definition }}</p>
           </section>
 
           <section v-if="selected.example_sentence" class="relative mt-4">
             <div class="mb-2 flex items-center justify-between">
-              <h3 class="font-bebas text-[19px] leading-none tracking-[0.04em] text-ink">CONTOH KALIMAT</h3>
+              <h3 class="text-[12px] font-bold text-primary">Contoh kalimat</h3>
             </div>
-            <span class="absolute right-2 top-[18px] z-10 rounded-[5px] border border-ink bg-ink px-2 py-1 text-[8px] font-bold text-white">✣ GANBATTE!!</span>
+            <span class="absolute right-2 top-[16px] z-10 rounded-[5px] border border-ink bg-ink px-2 py-1 text-[8px] font-bold text-white">✣ GANBATTE!!</span>
             <div class="relative rounded-[7px] border-2 border-ink bg-surface px-3 py-3 pr-10 shadow-[3px_3px_0_#171717]">
               <p class="text-[13px] italic leading-[1.6] text-ink"><template v-for="(part, index) in highlightedParts(selected.example_sentence)" :key="index"><mark v-if="part.highlight" class="rounded-[3px] bg-primary px-[2px] text-white">{{ part.text }}</mark><template v-else>{{ part.text }}</template></template></p>
+            </div>
+          </section>
+
+          <section v-if="selected.language === 'EN' && selected.example_translation" class="mt-3 rounded-[7px] border-2 border-ink bg-surface px-3 py-3 shadow-[3px_3px_0_#171717]">
+            <h3 class="text-[12px] font-bold text-primary">Terjemahan contoh</h3>
+            <p class="mt-1.5 text-[13px] leading-[1.55] text-ink"><template v-for="(part, index) in highlightedTranslationParts(selected.example_translation)" :key="index"><mark v-if="part.highlight" class="rounded-[3px] bg-primary px-[2px] text-white">{{ part.text }}</mark><template v-else>{{ part.text }}</template></template></p>
+          </section>
+
+          <section v-if="selected.synonyms?.length" class="mt-4 rounded-[7px] border-2 border-ink bg-surface px-3 py-3 shadow-[3px_3px_0_#171717]">
+            <div class="mb-1.5 flex items-center justify-between">
+              <h3 class="text-[12px] font-bold text-primary">Sinonim</h3>
+              <span class="text-[9px] font-bold uppercase text-ink-muted">{{ selected.synonyms.length }} Kata</span>
+            </div>
+            <div class="flex flex-wrap gap-1.5">
+              <span v-for="(synonym, index) in selected.synonyms" :key="`${synonym}-${index}`" class="inline-flex max-w-full items-center rounded-full border border-ink/15 bg-paper px-2.5 py-1 text-[11px] font-bold leading-tight text-ink">
+                {{ synonym }}
+              </span>
             </div>
           </section>
 

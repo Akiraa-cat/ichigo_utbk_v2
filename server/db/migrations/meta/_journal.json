@@ -22,6 +22,20 @@
       "when": 1796233581317,
       "tag": "0002_add_reminder_logs",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796270757072,
+      "tag": "0003_vocabulary_enrichment",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796273315164,
+      "tag": "0004_vocabulary_translation_target",
+      "breakpoints": true
     }
   ]
 }
