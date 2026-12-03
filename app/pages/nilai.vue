@@ -12,7 +12,7 @@ import {
   Sparkles,
   TrendingUp,
 } from '@lucide/vue'
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute } from '#imports'
 import { useApp } from '~/composables/useApp'
 import { formatIndonesianShortDate, formatIndonesianTitleDate } from '~/utils/dateUtils.js'
@@ -31,6 +31,49 @@ const route = useRoute()
 const selectedPlatform = ref('ALL')
 const selectedSubtest = ref('AVG')
 const activePointId = ref(null)
+const analysisLoading = ref(false)
+const analysisError = ref('')
+const analysisResult = ref(null)
+let analysisRequestId = 0
+const analysisKey = computed(() => `${selectedPlatform.value}:${selectedSubtest.value}`)
+
+watch(analysisKey, () => {
+  analysisRequestId++
+  analysisLoading.value = false
+  analysisError.value = ''
+  analysisResult.value = null
+})
+
+async function analyzeScores() {
+  if (analysisLoading.value || !filteredTryouts.value.length) return
+  const requestId = ++analysisRequestId
+  analysisLoading.value = true
+  analysisError.value = ''
+  analysisResult.value = null
+  try {
+    const result = await $fetch('/api/score-analysis', {
+      method: 'POST',
+      body: {
+        application_id: selectedPlatform.value === 'ALL' ? undefined : selectedPlatform.value,
+        subtest: selectedSubtest.value,
+      },
+      timeout: 25_000,
+    })
+    if (requestId !== analysisRequestId) return
+    if (result.status === 'no_data') {
+      analysisError.value = 'Belum ada data tryout untuk dianalisis pada filter ini.'
+      return
+    }
+    analysisResult.value = result.analysis
+  } catch (error) {
+    if (requestId === analysisRequestId) {
+      analysisError.value = error?.data?.statusMessage || 'Analisis AI belum tersedia. Coba lagi.'
+    }
+  } finally {
+    if (requestId === analysisRequestId) analysisLoading.value = false
+  }
+}
+
 const getScoreValue = (tryout) =>
   selectedSubtest.value === 'AVG'
     ? tryout.averageScore
@@ -235,7 +278,7 @@ const pointsForPlatform = (platformId) =>
     <EmptyStateCard
       v-if="filteredTryouts.length === 0"
       :title="tryouts.length ? 'Belum Ada Skor untuk Filter Ini' : 'Belum Ada Hasil Tryout'"
-      :description="tryouts.length ? 'Tidak ada hasil dengan skor untuk subtes dan aplikasi yang dipilih.' : 'Catat hasil tryout untuk mulai melihat perkembangan skor.'"
+      :description="tryouts.length ? 'Tidak ada hasil dengan skor untuk subtes dan aplikasi yang dipilih.' : 'Belum ada data tryout untuk dianalisis. Catat hasil tryout untuk mulai melihat perkembangan skor.'"
       cta-label="+ Tambah Nilai Tryout"
       bubble-text="MULAI!"
       :on-cta="() => openTryoutForm()"
@@ -371,6 +414,33 @@ const pointsForPlatform = (platformId) =>
             </div>
           </button>
         </div>
+
+        <section class="bg-surface rounded-xl p-3.5 border-2 border-ink manga-shadow-sm flex flex-col gap-2.5">
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-1.5">
+              <Sparkles class="w-4 h-4 text-primary" />
+              <h2 class="font-bebas text-[18px] uppercase text-ink leading-none">ANALISIS BELAJAR AI</h2>
+            </div>
+            <button
+              type="button"
+              :disabled="analysisLoading"
+              class="shrink-0 px-3 py-2 rounded-lg border-2 border-ink bg-primary text-on-primary text-[10px] font-bold uppercase disabled:opacity-60"
+              @click="analyzeScores"
+            >
+              {{ analysisLoading ? 'MENGANALISIS...' : analysisError ? 'COBA LAGI' : analysisResult ? 'ANALISIS ULANG' : 'ANALISIS' }}
+            </button>
+          </div>
+          <p v-if="analysisLoading" role="status" class="text-xs text-ink-muted">Meninjau data tryout terbaru...</p>
+          <p v-else-if="analysisError" role="alert" class="text-xs text-primary">{{ analysisError }}</p>
+          <template v-else-if="analysisResult">
+            <p class="text-xs text-ink leading-relaxed">{{ analysisResult.summary }}</p>
+            <ul v-if="analysisResult.recommendations.length" class="list-disc pl-4 flex flex-col gap-1 text-xs text-ink-muted">
+              <li v-for="(recommendation, index) in analysisResult.recommendations" :key="index">{{ recommendation }}</li>
+            </ul>
+          </template>
+          <p v-else class="text-xs text-ink-muted">Gunakan data tryout tercatat untuk mendapatkan saran belajar. Hasil AI bukan nilai atau prediksi resmi.</p>
+          <p v-if="analysisResult" class="text-[10px] text-ink-muted">Interpretasi berdasarkan skor yang tercatat; bukan hasil resmi.</p>
+        </section>
 
         <!-- Bottom Insight Card -->
         <div class="bg-surface rounded-xl p-3.5 border-2 border-ink manga-shadow-sm flex items-start gap-3">

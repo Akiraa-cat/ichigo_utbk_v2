@@ -20,6 +20,10 @@ sheet inventory, export instructions, migration safety, and recovery procedure.
 The historical spreadsheet import remains separate from the runtime PostgreSQL
 database and must be audited before it is applied to any target database.
 
+See [docs/education-reference-data.md](./docs/education-reference-data.md) for
+the official higher-education reference datasets, import safeguards, and the
+current limitations of SNBT program statistics.
+
 ## Server and database
 
 - `server/api/` contains the HTTP boundary and retains the existing frontend

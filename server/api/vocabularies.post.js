@@ -2,6 +2,7 @@ import { createError, defineEventHandler, readBody } from 'h3'
 import { executeAppAction } from '../services/app-data'
 import { enrichVocabularyById } from '../services/vocabulary-enrichment'
 import { normalizePartOfSpeech } from '../utils/vocabulary'
+import { requireAuthSession } from '../utils/auth-session'
 
 function validateVocabulary(payload) {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
@@ -47,13 +48,14 @@ function validateVocabulary(payload) {
 }
 
 export default defineEventHandler(async (event) => {
+  const session = await requireAuthSession(event)
   const payload = await readBody(event)
   const data = validateVocabulary(payload)
   const saved = await executeAppAction('saveVocabulary', {
     vocabulary_id: '',
     data,
     request_id: payload.request_id,
-  })
+  }, session.user.id)
 
   if (
     saved &&

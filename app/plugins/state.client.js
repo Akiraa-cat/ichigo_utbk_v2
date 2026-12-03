@@ -1,5 +1,11 @@
+import { useApp } from '~/composables/useApp'
+import { usePwaInstall } from '~/composables/usePwaInstall'
+import { useAuthSession } from '~/composables/useAuthSession'
+
 export default defineNuxtPlugin(() => {
-  const { initialized, loadData } = useApp()
+  const { initialized, loadData, resetData } = useApp()
+  const { session, status } = useAuthSession()
+  const route = useRoute()
   const splashVisible = useState('ichigo-startup-splash', () => true)
   const { initializeInstallDetection, activateInstallUI } = usePwaInstall()
 
@@ -11,6 +17,22 @@ export default defineNuxtPlugin(() => {
     })
   }
 
+  const requiresAppData = (path) =>
+    !['/login', '/register', '/onboarding', '/change-password', '/profile'].includes(path) &&
+    !path.startsWith('/vocabularies')
+
+  watch(
+    [status, () => session.value?.user?.id, () => route.path],
+    ([currentStatus, userId], [previousStatus, previousUserId] = []) => {
+      if (previousUserId && previousUserId !== userId) resetData()
+      if (currentStatus === 'unauthenticated' && previousStatus !== 'unauthenticated') resetData()
+      if (currentStatus === 'authenticated' && userId && requiresAppData(route.path) && !initialized.value) {
+        void loadData()
+      }
+    },
+    { immediate: true, flush: 'post' },
+  )
+
   onNuxtReady(() => {
     activateInstallUI()
     const startedAt = Date.now()
@@ -19,16 +41,12 @@ export default defineNuxtPlugin(() => {
     }, 5000)
 
     void (async () => {
-      try {
-        if (!initialized.value) await loadData()
-      } finally {
-        const remainingSplashTime = Math.max(0, 2000 - (Date.now() - startedAt))
-        if (remainingSplashTime > 0) {
-          await new Promise((resolve) => window.setTimeout(resolve, remainingSplashTime))
-        }
-        window.clearTimeout(maxSplashTimer)
-        splashVisible.value = false
+      const remainingSplashTime = Math.max(0, 2000 - (Date.now() - startedAt))
+      if (remainingSplashTime > 0) {
+        await new Promise((resolve) => window.setTimeout(resolve, remainingSplashTime))
       }
+      window.clearTimeout(maxSplashTimer)
+      splashVisible.value = false
     })()
   })
 })

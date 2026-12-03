@@ -1,5 +1,6 @@
 import { createError, defineEventHandler, getQuery, getRouterParam } from 'h3'
 import { executeAppAction } from '../../services/app-data'
+import { requireAuthSession } from '../../utils/auth-session'
 
 const READ_ACTIONS = new Set([
   'health',
@@ -16,5 +17,7 @@ export default defineEventHandler(async (event) => {
   if (!READ_ACTIONS.has(action)) {
     throw createError({ statusCode: 404, statusMessage: 'Read action not found.' })
   }
-  return executeAppAction(action, getQuery(event))
+  if (action === 'health') return executeAppAction(action, getQuery(event))
+  const session = await requireAuthSession(event)
+  return executeAppAction(action, getQuery(event), session.user.id)
 })

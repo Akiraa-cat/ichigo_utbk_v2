@@ -16,8 +16,12 @@ export async function runIdempotentWrite<T>(
   operation: (tx: Transaction) => Promise<T>,
   resolveLegacyResult: (tx: Transaction, action: string, entityId: string | null) => Promise<T>,
   legacyPayload: unknown,
+  userId: string,
 ): Promise<T> {
-  const payloadHash = createHash('sha256').update(stableJsonStringify(payload)).digest('hex')
+  const payloadHash = createHash('sha256').update(stableJsonStringify({
+    user_id: userId,
+    payload,
+  })).digest('hex')
   const normalizedLegacyPayload = JSON.parse(JSON.stringify(legacyPayload))
   const legacyDigest = createHash('sha256')
     .update(JSON.stringify([action, JSON.parse(stableJsonStringify(normalizedLegacyPayload))]))
@@ -31,8 +35,10 @@ export async function runIdempotentWrite<T>(
       .where(eq(requestLedger.requestId, requestId)).limit(1)
 
     if (existing) {
-      if (existing.action !== action ||
-          (existing.payloadHash !== payloadHash && !legacyHashes.has(existing.payloadHash))) {
+      const isInitialAccountLegacyRequest = userId === 'akiraatsuuu' && legacyHashes.has(existing.payloadHash)
+      if ((existing.userId && existing.userId !== userId) ||
+          existing.action !== action ||
+          (existing.payloadHash !== payloadHash && !isInitialAccountLegacyRequest)) {
         throw new AppError('request_id was already used with a different action or payload.')
       }
       if (existing.status === 'COMPLETE' && existing.result !== null) {
@@ -50,6 +56,7 @@ export async function runIdempotentWrite<T>(
       action,
       payloadHash,
       status: 'PENDING',
+      userId,
       createdAt: now,
       updatedAt: now,
     })

@@ -1,7 +1,9 @@
 import { createError, defineEventHandler, readBody } from 'h3'
 import { enrichVocabularyBatch } from '../../services/vocabulary-enrichment'
+import { requireAuthSession } from '../../utils/auth-session'
 
 export default defineEventHandler(async (event) => {
+  await requireAuthSession(event)
   const payload = await readBody(event).catch(() => ({}))
   if (payload !== undefined && payload !== null && (typeof payload !== 'object' || Array.isArray(payload))) {
     throw createError({ statusCode: 400, statusMessage: 'Payload enrich batch tidak valid.' })

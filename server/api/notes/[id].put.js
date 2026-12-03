@@ -1,7 +1,9 @@
 import { createError, defineEventHandler, getRouterParam, readBody } from 'h3'
 import { executeAppAction } from '../../services/app-data'
+import { requireAuthSession } from '../../utils/auth-session'
 
 export default defineEventHandler(async (event) => {
+  const session = await requireAuthSession(event)
   const noteId = getRouterParam(event, 'id')
   const payload = await readBody(event)
   if (!noteId || !payload || typeof payload !== 'object' || Array.isArray(payload)) {
@@ -27,5 +29,5 @@ export default defineEventHandler(async (event) => {
       ...data,
       note_id: noteId,
     },
-  })
+  }, session.user.id)
 })

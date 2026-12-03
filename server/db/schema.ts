@@ -12,17 +12,143 @@ import {
   timestamp,
   uniqueIndex,
   boolean,
+  primaryKey,
+  foreignKey,
 } from 'drizzle-orm/pg-core'
 
 const createdAt = (name = 'created_at') => timestamp(name, { withTimezone: true, mode: 'date' })
 const updatedAt = (name = 'updated_at') => timestamp(name, { withTimezone: true, mode: 'date' })
 
+export const higherEducationInstitutions = pgTable('higher_education_institutions', {
+  institutionId: text('institution_id').primaryKey(),
+  name: text('name').notNull(),
+  institutionCode: text('institution_code').notNull(),
+  institutionType: text('institution_type'),
+  institutionGroup: text('institution_group'),
+  institutionForm: text('institution_form'),
+  status: text('status'),
+  sourceName: text('source_name').notNull(),
+  sourceUrl: text('source_url').notNull(),
+  dataYear: integer('data_year').notNull(),
+  sourceUpdatedAt: date('source_updated_at', { mode: 'string' }).notNull(),
+}, table => [
+  uniqueIndex('higher_education_institutions_code_uq').on(table.institutionCode),
+  index('higher_education_institutions_name_lower_idx').on(sql`lower(${table.name})`),
+])
+
+export const studyPrograms = pgTable('study_programs', {
+  studyProgramId: text('study_program_id').primaryKey(),
+  institutionId: text('institution_id').notNull().references(() => higherEducationInstitutions.institutionId, { onDelete: 'restrict', onUpdate: 'cascade' }),
+  name: text('name').notNull(),
+  programCode: text('program_code').notNull(),
+  degreeLevel: text('degree_level'),
+  degreeGroup: text('degree_group'),
+  status: text('status').notNull(),
+  sourceName: text('source_name').notNull(),
+  sourceUrl: text('source_url').notNull(),
+  dataYear: integer('data_year').notNull(),
+  sourceUpdatedAt: date('source_updated_at', { mode: 'string' }).notNull(),
+}, table => [
+  uniqueIndex('study_programs_id_institution_uq').on(table.studyProgramId, table.institutionId),
+  uniqueIndex('study_programs_source_key_uq').on(table.institutionId, table.programCode, table.name, table.degreeLevel),
+  index('study_programs_institution_name_lower_idx').on(table.institutionId, sql`lower(${table.name})`),
+])
+
+export const users = pgTable('users', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  email: text('email').notNull().unique(),
+  emailVerified: boolean('email_verified').notNull().default(false),
+  image: text('image'),
+  username: text('username').unique(),
+  displayUsername: text('display_username'),
+  onboardingCompleted: boolean('onboarding_completed').notNull().default(false),
+  mustChangePassword: boolean('must_change_password').notNull().default(false),
+  fullName: text('full_name'),
+  learningGoal: text('learning_goal'),
+  schoolName: text('school_name'),
+  educationLevel: text('education_level'),
+  graduationYear: integer('graduation_year'),
+  targetUniversity: text('target_university'),
+  targetMajor: text('target_major'),
+  secondTargetUniversity: text('second_target_university'),
+  secondTargetMajor: text('second_target_major'),
+  universityChoice1Id: text('university_choice_1_id').references(() => higherEducationInstitutions.institutionId, { onDelete: 'restrict', onUpdate: 'cascade' }),
+  studyProgramChoice1Id: text('study_program_choice_1_id'),
+  universityChoice2Id: text('university_choice_2_id').references(() => higherEducationInstitutions.institutionId, { onDelete: 'restrict', onUpdate: 'cascade' }),
+  studyProgramChoice2Id: text('study_program_choice_2_id'),
+  targetScore: integer('target_score'),
+  targetSubtests: text('target_subtests'),
+  reminderPreference: text('reminder_preference'),
+  utbkDate: date('utbk_date', { mode: 'string' }).notNull().default('2027-04-23'),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, table => [
+  foreignKey({
+    name: 'users_choice_1_program_institution_fk',
+    columns: [table.studyProgramChoice1Id, table.universityChoice1Id],
+    foreignColumns: [studyPrograms.studyProgramId, studyPrograms.institutionId],
+  }).onDelete('restrict').onUpdate('cascade'),
+  foreignKey({
+    name: 'users_choice_2_program_institution_fk',
+    columns: [table.studyProgramChoice2Id, table.universityChoice2Id],
+    foreignColumns: [studyPrograms.studyProgramId, studyPrograms.institutionId],
+  }).onDelete('restrict').onUpdate('cascade'),
+  check('users_choice_1_pair_chk', sql`(${table.universityChoice1Id} is null) = (${table.studyProgramChoice1Id} is null)`),
+  check('users_choice_2_pair_chk', sql`(${table.universityChoice2Id} is null) = (${table.studyProgramChoice2Id} is null)`),
+  index('users_university_choice_1_idx').on(table.universityChoice1Id),
+  index('users_university_choice_2_idx').on(table.universityChoice2Id),
+])
+
+export const authSessions = pgTable('auth_sessions', {
+  id: text('id').primaryKey(),
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade', onUpdate: 'cascade' }),
+  token: text('token').notNull().unique(),
+  expiresAt: timestamp('expires_at', { withTimezone: true, mode: 'date' }).notNull(),
+  ipAddress: text('ip_address'),
+  userAgent: text('user_agent'),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, table => [index('auth_sessions_user_id_idx').on(table.userId)])
+
+export const authAccounts = pgTable('auth_accounts', {
+  id: text('id').primaryKey(),
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade', onUpdate: 'cascade' }),
+  accountId: text('account_id').notNull(),
+  providerId: text('provider_id').notNull(),
+  accessToken: text('access_token'),
+  refreshToken: text('refresh_token'),
+  idToken: text('id_token'),
+  accessTokenExpiresAt: timestamp('access_token_expires_at', { withTimezone: true, mode: 'date' }),
+  refreshTokenExpiresAt: timestamp('refresh_token_expires_at', { withTimezone: true, mode: 'date' }),
+  scope: text('scope'),
+  password: text('password'),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, table => [
+  index('auth_accounts_user_id_idx').on(table.userId),
+  uniqueIndex('auth_accounts_provider_account_uq').on(table.providerId, table.accountId),
+])
+
+export const authVerifications = pgTable('auth_verifications', {
+  id: text('id').primaryKey(),
+  identifier: text('identifier').notNull(),
+  value: text('value').notNull(),
+  expiresAt: timestamp('expires_at', { withTimezone: true, mode: 'date' }).notNull(),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, table => [index('auth_verifications_identifier_idx').on(table.identifier)])
+
 export const settings = pgTable('settings', {
-  settingKey: text('setting_key').primaryKey(),
+  settingKey: text('setting_key').notNull(),
   settingValue: jsonb('setting_value').notNull(),
   updatedAt: updatedAt(),
   legacyData: jsonb('legacy_data').notNull().default({}),
-})
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade', onUpdate: 'cascade' }),
+}, table => [
+  primaryKey({ columns: [table.userId, table.settingKey], name: 'settings_user_key_pk' }),
+  index('settings_user_id_idx').on(table.userId),
+])
 
 export const applications = pgTable('applications', {
   applicationId: text('application_id').primaryKey(),
@@ -31,12 +157,15 @@ export const applications = pgTable('applications', {
   createdAt: createdAt(),
   updatedAt: updatedAt(),
   legacyData: jsonb('legacy_data').notNull().default({}),
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade', onUpdate: 'cascade' }),
 }, table => [
-  uniqueIndex('applications_name_lower_uq').on(sql`lower(${table.applicationName})`),
+  uniqueIndex('applications_user_name_lower_uq').on(table.userId, sql`lower(${table.applicationName})`),
+  index('applications_user_id_idx').on(table.userId),
 ])
 
 export const tryoutScores = pgTable('tryout_scores', {
   tryoutId: text('tryout_id').primaryKey(),
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade', onUpdate: 'cascade' }),
   applicationId: text('application_id').references(() => applications.applicationId, { onDelete: 'set null', onUpdate: 'cascade' }),
   tryoutName: text('tryout_name').notNull(),
   tryoutDate: date('tryout_date', { mode: 'string' }).notNull(),
@@ -53,6 +182,7 @@ export const tryoutScores = pgTable('tryout_scores', {
   updatedAt: updatedAt(),
   legacyData: jsonb('legacy_data').notNull().default({}),
 }, table => [
+  index('tryout_scores_user_id_idx').on(table.userId),
   index('tryout_scores_application_id_idx').on(table.applicationId),
   index('tryout_scores_tryout_date_idx').on(table.tryoutDate),
   check('tryout_scores_score_range_chk', sql`
@@ -69,6 +199,7 @@ export const tryoutScores = pgTable('tryout_scores', {
 
 export const studySessions = pgTable('study_sessions', {
   sessionId: text('session_id').primaryKey(),
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade', onUpdate: 'cascade' }),
   studyDate: date('study_date', { mode: 'string' }).notNull(),
   startTime: time('start_time', { withTimezone: false }),
   durationMinutes: integer('duration_minutes'),
@@ -77,6 +208,7 @@ export const studySessions = pgTable('study_sessions', {
   updatedAt: updatedAt(),
   legacyData: jsonb('legacy_data').notNull().default({}),
 }, table => [
+  index('study_sessions_user_id_idx').on(table.userId),
   index('study_sessions_study_date_idx').on(table.studyDate),
   check('study_sessions_duration_chk', sql`${table.durationMinutes} is null or ${table.durationMinutes} between 1 and 1440`),
 ])
@@ -106,18 +238,21 @@ export const activityTypes = pgTable('activity_types', {
 
 export const scheduleEntries = pgTable('schedule_entries', {
   scheduleId: text('schedule_id').primaryKey(),
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade', onUpdate: 'cascade' }),
   scheduleDate: date('schedule_date', { mode: 'string' }).notNull(),
   activityCode: text('activity_code').notNull().references(() => activityTypes.activityCode, { onDelete: 'restrict', onUpdate: 'cascade' }),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
   legacyData: jsonb('legacy_data').notNull().default({}),
 }, table => [
-  uniqueIndex('schedule_entries_date_activity_uq').on(table.scheduleDate, table.activityCode),
+  index('schedule_entries_user_id_idx').on(table.userId),
+  uniqueIndex('schedule_entries_user_date_activity_uq').on(table.userId, table.scheduleDate, table.activityCode),
   index('schedule_entries_schedule_date_idx').on(table.scheduleDate),
 ])
 
 export const notes = pgTable('notes', {
   noteId: text('note_id').primaryKey(),
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade', onUpdate: 'cascade' }),
   noteDate: date('note_date', { mode: 'string' }).notNull(),
   category: text('category').notNull(),
   content: text('content').notNull(),
@@ -126,6 +261,7 @@ export const notes = pgTable('notes', {
   updatedAt: updatedAt(),
   legacyData: jsonb('legacy_data').notNull().default({}),
 }, table => [
+  index('notes_user_id_idx').on(table.userId),
   index('notes_note_date_created_at_idx').on(table.noteDate, table.createdAt),
   index('notes_tryout_id_idx').on(table.tryoutId),
   check('notes_category_chk', sql`${table.category} in ('UTBK', 'RANDOM')`),
@@ -196,7 +332,8 @@ export const requestLedger = pgTable('_request_ledger', {
   createdAt: createdAt(),
   updatedAt: updatedAt(),
   result: jsonb('result'),
-})
+  userId: text('user_id').references(() => users.id, { onDelete: 'cascade', onUpdate: 'cascade' }),
+}, table => [index('request_ledger_user_id_idx').on(table.userId)])
 
 export const vocabularyImportBatches = pgTable('_vocabulary_import_batches', {
   importId: text('import_id').notNull(),
@@ -206,8 +343,10 @@ export const vocabularyImportBatches = pgTable('_vocabulary_import_batches', {
   state: jsonb('state').notNull(),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
+  userId: text('user_id').references(() => users.id, { onDelete: 'cascade', onUpdate: 'cascade' }),
 }, table => [
   uniqueIndex('vocabulary_import_batches_import_batch_uq').on(table.importId, table.batchNumber),
+  index('vocabulary_import_batches_user_id_idx').on(table.userId),
 ])
 
 export const reminderLogs = pgTable('reminder_logs', {
@@ -232,12 +371,20 @@ export const legacySheetRows = pgTable('legacy_sheet_rows', {
   sheetName: text('sheet_name').notNull(),
   sourceRow: integer('source_row').notNull(),
   sourceValues: jsonb('source_values').notNull(),
+  userId: text('user_id').references(() => users.id, { onDelete: 'cascade', onUpdate: 'cascade' }),
 }, table => [
   uniqueIndex('legacy_sheet_rows_sheet_row_uq').on(table.sheetName, table.sourceRow),
   index('legacy_sheet_rows_sheet_name_idx').on(table.sheetName),
+  index('legacy_sheet_rows_user_id_idx').on(table.userId),
 ])
 
 export const schema = {
+  higherEducationInstitutions,
+  studyPrograms,
+  users,
+  authSessions,
+  authAccounts,
+  authVerifications,
   settings,
   applications,
   tryoutScores,

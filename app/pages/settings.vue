@@ -65,17 +65,19 @@ async function handleSave() {
               <input v-model.number="draft.targetScore" type="number" min="100" max="1000" required class="w-full bg-surface-container text-ink text-sm pl-9 pr-3 py-2.5 rounded-lg border border-ink/20">
             </span>
           </label>
-          <label class="flex flex-col gap-1.5 text-xs font-bold text-ink uppercase">
-            Perguruan tinggi
-            <span class="relative flex items-center">
-              <GraduationCap class="w-4 h-4 text-ink-muted absolute left-3 pointer-events-none" />
-              <input v-model.trim="draft.targetUniversity" type="text" required class="w-full bg-surface-container text-ink text-sm pl-9 pr-3 py-2.5 rounded-lg border border-ink/20">
-            </span>
-          </label>
-          <label class="flex flex-col gap-1.5 text-xs font-bold text-ink uppercase">
-            Program studi
-            <input v-model.trim="draft.targetMajor" type="text" required class="w-full bg-surface-container text-ink text-sm px-3 py-2.5 rounded-lg border border-ink/20">
-          </label>
+          <div class="sm:col-span-2 flex flex-col gap-2 rounded-lg border border-ink/15 bg-surface-container p-3">
+            <div class="flex items-start gap-2">
+              <GraduationCap class="w-4 h-4 mt-0.5 text-ink-muted shrink-0" />
+              <div class="min-w-0">
+                <p class="text-xs font-bold uppercase text-ink">Pilihan tujuan</p>
+                <p class="mt-1 text-sm text-ink">{{ draft.targetUniversity || 'Belum dipilih' }}</p>
+                <p class="text-xs text-ink-muted">{{ draft.targetMajor || 'Pilih program studi di profil' }}</p>
+              </div>
+            </div>
+            <NuxtLink to="/profile" class="self-start text-xs font-bold uppercase text-primary underline underline-offset-2">
+              Ubah pilihan di Profil
+            </NuxtLink>
+          </div>
         </div>
       </section>
 

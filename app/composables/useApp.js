@@ -1,5 +1,6 @@
 import { computed, toRefs, watch } from 'vue'
 import { createRequestId as makeRequestId } from '~/utils/requestId'
+import { useAuthSession } from '~/composables/useAuthSession'
 
 const appDataInFlight = new WeakMap()
 const APP_DATA_TIMEOUT_MS = 35000
@@ -26,6 +27,7 @@ function emptyState() {
       targetScore: null,
       targetUniversity: '',
       targetMajor: '',
+      targetChoices: [],
       focusSubtests: [],
       dailyTargetMinutes: null,
       pomodoroMinutes: null,
@@ -41,11 +43,27 @@ const toNumberOrNull = (value) => {
 }
 
 function mapSettings(rawSettings) {
+  const targetChoices = [
+    {
+      institutionId: rawSettings.choice_1_institution_id || null,
+      institutionName: rawSettings.choice_1_institution || rawSettings.target_university || '',
+      programId: rawSettings.choice_1_program_id || null,
+      programName: rawSettings.choice_1_program || rawSettings.target_major || '',
+    },
+    {
+      institutionId: rawSettings.choice_2_institution_id || null,
+      institutionName: rawSettings.choice_2_institution || '',
+      programId: rawSettings.choice_2_program_id || null,
+      programName: rawSettings.choice_2_program || '',
+    },
+  ].filter((choice) => choice.institutionName && choice.programName)
+
   return {
     targetDate: rawSettings.exam_date || '',
     targetScore: toNumberOrNull(rawSettings.target_score),
-    targetUniversity: rawSettings.target_university || '',
-    targetMajor: rawSettings.target_major || '',
+    targetUniversity: targetChoices[0]?.institutionName || rawSettings.target_university || '',
+    targetMajor: targetChoices[0]?.programName || rawSettings.target_major || '',
+    targetChoices,
     focusSubtests: String(rawSettings.focus_subtests || '')
       .split(',')
       .map((code) => code.trim())
@@ -121,8 +139,10 @@ function mapData(data) {
 export function useApp() {
   const nuxtApp = useNuxtApp()
   const state = useState('ichigo-app-state', emptyState)
+  const { session, clearSession } = useAuthSession()
   const currentRoute = useRoute()
   const initialized = useState('ichigo-app-initialized', () => false)
+  const loadedForUserId = useState('ichigo-app-loaded-for-user', () => null)
   const isLoadingSkeleton = useState('ichigo-app-loading', () => true)
   const isRefreshing = useState('ichigo-app-refreshing', () => false)
   const dataError = useState('ichigo-app-error', () => '')
@@ -212,9 +232,21 @@ export function useApp() {
     pendingRequestIds.value = next
   }
 
-  async function performLoadData() {
+  function resetData() {
+    loadRequestId.value++
+    Object.assign(state.value, emptyState())
+    initialized.value = false
+    loadedForUserId.value = null
+    isLoadingSkeleton.value = true
+    isRefreshing.value = false
+    dataError.value = ''
+    refreshError.value = ''
+    canRetryDataError.value = false
+  }
+
+  async function performLoadData(userId) {
     const requestId = ++loadRequestId.value
-    const initialLoad = !initialized.value
+    const initialLoad = !initialized.value || loadedForUserId.value !== userId
     const requestStartedAt = Date.now()
     if (initialLoad) dataError.value = ''
     else refreshError.value = ''
@@ -225,12 +257,13 @@ export function useApp() {
       const fetchStartedAt = Date.now()
       const data = await $fetch('/api/app-data', { timeout: APP_DATA_TIMEOUT_MS })
       const fetchDuration = Date.now() - fetchStartedAt
-      if (requestId !== loadRequestId.value) return false
+      if (requestId !== loadRequestId.value || session.value?.user?.id !== userId) return false
       const mappingStartedAt = Date.now()
       const mappedData = mapData(data)
       const mappingDuration = Date.now() - mappingStartedAt
       Object.assign(state.value, mappedData)
       initialized.value = true
+      loadedForUserId.value = userId
       dataError.value = ''
       refreshError.value = ''
       canRetryDataError.value = false
@@ -251,6 +284,11 @@ export function useApp() {
     } catch (error) {
       if (requestId !== loadRequestId.value) return false
       const statusCode = Number(error?.statusCode || error?.status || error?.response?.status)
+      if (statusCode === 401) {
+        clearSession()
+        if (import.meta.client) await navigateTo('/login')
+        return false
+      }
       canRetryDataError.value = !statusCode || [408, 429, 502, 503, 504].includes(statusCode)
       console.warn('[APP-DATA-CLIENT]', JSON.stringify({
         status: 'error',
@@ -269,16 +307,20 @@ export function useApp() {
     }
   }
 
-  function loadData() {
-    const existing = appDataInFlight.get(nuxtApp)
-    if (existing) return existing
+  function loadData(force = true) {
+    const userId = session.value?.user?.id
+    if (!userId) return Promise.resolve(false)
+    if (!force && initialized.value && loadedForUserId.value === userId) return Promise.resolve(true)
 
-    let request
-    request = performLoadData().finally(() => {
-      if (appDataInFlight.get(nuxtApp) === request) appDataInFlight.delete(nuxtApp)
+    const existing = appDataInFlight.get(nuxtApp)
+    if (existing?.userId === userId) return existing.promise
+
+    const entry = { userId, promise: null }
+    entry.promise = performLoadData(userId).finally(() => {
+      if (appDataInFlight.get(nuxtApp) === entry) appDataInFlight.delete(nuxtApp)
     })
-    appDataInFlight.set(nuxtApp, request)
-    return request
+    appDataInFlight.set(nuxtApp, entry)
+    return entry.promise
   }
 
   async function mutate(action, params) {
@@ -550,8 +592,6 @@ export function useApp() {
       settings: {
         exam_date: next.targetDate,
         target_score: next.targetScore,
-        target_university: next.targetUniversity,
-        target_major: next.targetMajor,
         focus_subtests: next.focusSubtests.join(','),
         daily_study_target: next.dailyTargetMinutes,
         preferred_session_duration: next.pomodoroMinutes,
@@ -564,6 +604,7 @@ export function useApp() {
   return {
     ...fields,
     initialized,
+    loadedForUserId,
     dataError,
     canRetryDataError,
     route,
@@ -574,6 +615,7 @@ export function useApp() {
     openSettings,
     goBackToTab,
     loadData,
+    resetData,
     isRefreshing,
     refreshError,
     getActivity,

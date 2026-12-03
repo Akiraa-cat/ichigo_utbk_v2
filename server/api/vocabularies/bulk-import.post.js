@@ -1,5 +1,6 @@
 import { createError, defineEventHandler, readBody } from 'h3'
 import { executeAppAction } from '../../services/app-data'
+import { requireAuthSession } from '../../utils/auth-session'
 
 const IMPORT_LIMITS = {
   MAX_ROWS: 500,
@@ -8,6 +9,7 @@ const IMPORT_LIMITS = {
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 export default defineEventHandler(async (event) => {
+  const session = await requireAuthSession(event)
   const startedAt = Date.now()
   let batchNumber = 0
   let itemCount = 0
@@ -65,7 +67,7 @@ export default defineEventHandler(async (event) => {
       batch_number: batchNumber,
       total_rows: totalRows,
       items,
-    })
+    }, session.user.id)
     outcome = 'success'
     console.info('[VOCAB-IMPORT]', JSON.stringify({
       stage: 'batch_confirmed',

@@ -17,6 +17,8 @@ import {
   VocabularyEnrichmentError,
 } from '../server/services/vocabulary-enrichment'
 
+if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is required for application tests.')
+
 const IPA_PATTERN = /[/[][^/\][\n]{1,40}[ˈˌəɪʊɛæɑɔʌɜʃʒθðŋ][^/\][\n]*[/\]]/
 
 async function runUnitTests() {
@@ -177,7 +179,7 @@ async function runIntegrationTests() {
         auto_enrich: false,
       },
       request_id: idRequestId,
-    }) as { vocabulary_id: string; language: string; enrichment_status: string }
+    }, 'akiraatsuuu') as { vocabulary_id: string; language: string; enrichment_status: string }
     createdIds.push(indonesian.vocabulary_id)
     assert.equal(indonesian.language, 'ID')
     assert.equal(indonesian.enrichment_status, 'completed')
@@ -206,7 +208,7 @@ async function runIntegrationTests() {
         synonyms: ['Sample'],
         auto_enrich: false,
       }],
-    }) as { total_imported: number }
+    }, 'akiraatsuuu') as { total_imported: number }
     assert.equal(csvResult.total_imported, 1)
     const csvRows = await db.select().from(vocabularies)
       .where(eq(vocabularies.wordKey, csvWord.toLowerCase()))
@@ -224,7 +226,7 @@ async function runIntegrationTests() {
         vocabulary_id: '',
         data: { language: 'EN', word: liveWord, synonyms: [], auto_enrich: true },
         request_id: reqId,
-      }) as { vocabulary_id: string; enrichment_status: string }
+      }, 'akiraatsuuu') as { vocabulary_id: string; enrichment_status: string }
       createdIds.push(saved.vocabulary_id)
       assert.equal(saved.enrichment_status, 'pending')
 
@@ -276,7 +278,7 @@ async function runIntegrationTests() {
       vocabulary_id: '',
       data: { language: 'EN', word: failWord, synonyms: [], auto_enrich: true },
       request_id: failReqId,
-    }) as { vocabulary_id: string }
+    }, 'akiraatsuuu') as { vocabulary_id: string }
     createdIds.push(failSaved.vocabulary_id)
 
     const failedOutcome = await enrichVocabularyById(failSaved.vocabulary_id, {
@@ -329,7 +331,7 @@ async function runIntegrationTests() {
             : { synonyms: [], auto_enrich: true }),
         },
         request_id: reqId,
-      }) as { vocabulary_id: string }
+      }, 'akiraatsuuu') as { vocabulary_id: string }
       createdIds.push(row.vocabulary_id)
       batchIds.push(row.vocabulary_id)
     }

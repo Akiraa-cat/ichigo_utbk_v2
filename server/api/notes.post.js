@@ -1,7 +1,9 @@
 import { createError, defineEventHandler, readBody } from 'h3'
 import { executeAppAction } from '../services/app-data'
+import { requireAuthSession } from '../utils/auth-session'
 
 export default defineEventHandler(async (event) => {
+  const session = await requireAuthSession(event)
   const payload = await readBody(event)
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
     throw createError({ statusCode: 400, statusMessage: 'Data catatan tidak valid.' })
@@ -29,5 +31,5 @@ export default defineEventHandler(async (event) => {
   return executeAppAction('saveNote', {
     data,
     request_id: requestId,
-  })
+  }, session.user.id)
 })

@@ -36,6 +36,27 @@
       "when": 1796273315164,
       "tag": "0004_vocabulary_translation_target",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796310410710,
+      "tag": "0005_authentication_and_user_isolation",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796312780858,
+      "tag": "0006_scope_unique_indexes_by_user",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796318677490,
+      "tag": "0007_education_references_and_account_ownership",
+      "breakpoints": true
     }
   ]
 }

@@ -1,7 +1,9 @@
 import { createError, defineEventHandler, getQuery } from 'h3'
 import { executeAppAction } from '../services/app-data'
+import { requireAuthSession } from '../utils/auth-session'
 
 export default defineEventHandler(async (event) => {
+  const session = await requireAuthSession(event)
   const query = getQuery(event)
   const queryValue = (key, fallback = '') => {
     const value = query[key]
@@ -42,7 +44,7 @@ export default defineEventHandler(async (event) => {
     search,
     category: category === 'ALL' ? '' : category,
     subtest_code: subtestCode,
-  })
+  }, session.user.id)
 
   if (
     !data ||

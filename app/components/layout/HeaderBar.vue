@@ -107,7 +107,7 @@ async function handleMusicToggle() {
         <button
           type="button"
           aria-label="Buka Pengaturan"
-          @click="openSettings"
+          @click="navigateTo('/profile')"
           :class="route.type === 'settings'
             ? 'bg-ink text-surface'
             : 'bg-primary text-on-primary hover:brightness-105'"

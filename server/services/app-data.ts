@@ -25,16 +25,19 @@ import type { Database, DatabaseExecutor, Transaction } from '../utils/vocabular
 import {
   activityTypes,
   applications,
+  higherEducationInstitutions,
   noteSubtests,
   notes,
   scheduleEntries,
   settings,
+  studyPrograms,
   studySessionSubtests,
   studySessions,
   tryoutScores,
   vocabularyImportBatches,
   vocabularySynonyms,
   vocabularies,
+  users,
 } from '../db/schema'
 
 const SUBTEST_CODES = ['PU', 'PPU', 'PBM', 'PK', 'LBI', 'LBE', 'PM']
@@ -54,6 +57,7 @@ async function idempotentWrite<T>(
   requestIdValue: unknown,
   payload: unknown,
   operation: (tx: Transaction) => Promise<T>,
+  userId: string,
 ): Promise<T> {
   const requestId = requireRequestId(requestIdValue)
   const record = payload && typeof payload === 'object' && !Array.isArray(payload)
@@ -85,8 +89,9 @@ async function idempotentWrite<T>(
     requestId,
     payload,
     operation,
-    (tx, legacyAction, entityId) => resolveLegacyRequestResult<T>(tx, legacyAction, entityId),
+    (tx, legacyAction, entityId) => resolveLegacyRequestResult<T>(tx, legacyAction, entityId, userId),
     legacyPayloads[action] ?? payload,
+    userId,
   )
 }
 
@@ -94,28 +99,29 @@ async function resolveLegacyRequestResult<T>(
   tx: Transaction,
   action: string,
   entityId: string | null,
+  userId: string,
 ): Promise<T> {
   let result: unknown
   if (action === 'saveSettings') {
-    result = await getSettings(tx)
+    result = await getSettings(tx, userId)
   } else if (action === 'saveApplication' && entityId) {
-    const [row] = await tx.select().from(applications).where(eq(applications.applicationId, entityId)).limit(1)
+    const [row] = await tx.select().from(applications).where(and(eq(applications.applicationId, entityId), eq(applications.userId, userId))).limit(1)
     if (row) result = mapApplication(row)
   } else if (action === 'saveTryout' && entityId) {
-    const [row] = await tx.select().from(tryoutScores).where(eq(tryoutScores.tryoutId, entityId)).limit(1)
+    const [row] = await tx.select().from(tryoutScores).where(and(eq(tryoutScores.tryoutId, entityId), eq(tryoutScores.userId, userId))).limit(1)
     if (row) result = mapTryout(row)
   } else if (action === 'saveSession' && entityId) {
-    const [row] = await tx.select().from(studySessions).where(eq(studySessions.sessionId, entityId)).limit(1)
+    const [row] = await tx.select().from(studySessions).where(and(eq(studySessions.sessionId, entityId), eq(studySessions.userId, userId))).limit(1)
     if (row) {
       const relations = await tx.select().from(studySessionSubtests)
         .where(eq(studySessionSubtests.sessionId, entityId))
       result = mapSession(row, relations.map(item => item.subtestCode))
     }
   } else if (action === 'saveScheduleEntry' && entityId) {
-    const [row] = await tx.select().from(scheduleEntries).where(eq(scheduleEntries.scheduleId, entityId)).limit(1)
+    const [row] = await tx.select().from(scheduleEntries).where(and(eq(scheduleEntries.scheduleId, entityId), eq(scheduleEntries.userId, userId))).limit(1)
     if (row) result = mapSchedule(row)
   } else if (action === 'saveNote' && entityId) {
-    result = await loadNote(tx, entityId)
+    result = await loadNote(tx, entityId, userId)
   } else if (action === 'saveVocabulary' && entityId) {
     result = await loadVocabulary(tx, entityId)
   } else if (action === 'bulkImportVocabularyBatch' && entityId) {
@@ -126,6 +132,7 @@ async function resolveLegacyRequestResult<T>(
       const [batch] = await tx.select().from(vocabularyImportBatches).where(and(
         eq(vocabularyImportBatches.importId, importId),
         eq(vocabularyImportBatches.batchNumber, batchNumber),
+        eq(vocabularyImportBatches.userId, userId),
       )).limit(1)
       if (batch) result = readVocabularyImportState(batch.state).result
     }
@@ -259,13 +266,66 @@ function mapNote(row: typeof notes.$inferSelect, subtests: string[], tryout?: ty
   }
 }
 
-async function getSettings(db: DatabaseExecutor) {
-  const rows = await db.select().from(settings)
-  return Object.fromEntries(rows.map(row => [row.settingKey, row.settingValue]))
+async function getSettings(db: DatabaseExecutor, userId: string) {
+  const [rows, [profile]] = await Promise.all([
+    db.select().from(settings).where(eq(settings.userId, userId)),
+    db.select({
+    utbkDate: users.utbkDate,
+    targetScore: users.targetScore,
+    targetUniversity: users.targetUniversity,
+    targetMajor: users.targetMajor,
+    secondTargetUniversity: users.secondTargetUniversity,
+    secondTargetMajor: users.secondTargetMajor,
+    targetSubtests: users.targetSubtests,
+    choice1InstitutionId: users.universityChoice1Id,
+    choice1ProgramId: users.studyProgramChoice1Id,
+    choice1InstitutionName: sql<string | null>`(
+      select ${higherEducationInstitutions.name}
+      from ${higherEducationInstitutions}
+      where ${higherEducationInstitutions.institutionId} = ${users.universityChoice1Id}
+    )`.as('choice1_institution_name'),
+    choice1ProgramName: sql<string | null>`(
+      select ${studyPrograms.name}
+      from ${studyPrograms}
+      where ${studyPrograms.studyProgramId} = ${users.studyProgramChoice1Id}
+    )`.as('choice1_program_name'),
+    choice2InstitutionId: users.universityChoice2Id,
+    choice2ProgramId: users.studyProgramChoice2Id,
+    choice2InstitutionName: sql<string | null>`(
+      select ${higherEducationInstitutions.name}
+      from ${higherEducationInstitutions}
+      where ${higherEducationInstitutions.institutionId} = ${users.universityChoice2Id}
+    )`.as('choice2_institution_name'),
+    choice2ProgramName: sql<string | null>`(
+      select ${studyPrograms.name}
+      from ${studyPrograms}
+      where ${studyPrograms.studyProgramId} = ${users.studyProgramChoice2Id}
+    )`.as('choice2_program_name'),
+    }).from(users).where(eq(users.id, userId)).limit(1),
+  ])
+  const values = Object.fromEntries(rows.map(row => [row.settingKey, row.settingValue]))
+  if (!values.timezone) values.timezone = process.env.APP_TIMEZONE || 'Asia/Jakarta'
+  if (profile) {
+    if (!values.exam_date && profile.utbkDate) values.exam_date = profile.utbkDate
+    if (values.target_score === undefined && profile.targetScore !== null) values.target_score = profile.targetScore
+    values.choice_1_institution_id = profile.choice1InstitutionId
+    values.choice_1_program_id = profile.choice1ProgramId
+    values.choice_1_institution = profile.choice1InstitutionName || profile.targetUniversity || ''
+    values.choice_1_program = profile.choice1ProgramName || profile.targetMajor || ''
+    values.choice_2_institution_id = profile.choice2InstitutionId
+    values.choice_2_program_id = profile.choice2ProgramId
+    values.choice_2_institution = profile.choice2InstitutionName || profile.secondTargetUniversity || ''
+    values.choice_2_program = profile.choice2ProgramName || profile.secondTargetMajor || ''
+    if (!values.target_university && profile.targetUniversity) values.target_university = profile.targetUniversity
+    if (!values.target_major && profile.targetMajor) values.target_major = profile.targetMajor
+    if (!values.focus_subtests && profile.targetSubtests) values.focus_subtests = profile.targetSubtests
+  }
+  return values
 }
 
-async function listSessions(db: Database, query: Record<string, unknown> = {}) {
+async function listSessions(db: Database, query: Record<string, unknown> = {}, userId: string) {
   const conditions = []
+  conditions.push(eq(studySessions.userId, userId))
   if (query.start_date) conditions.push(sql`${studySessions.studyDate} >= ${String(query.start_date)}`)
   if (query.end_date) conditions.push(sql`${studySessions.studyDate} <= ${String(query.end_date)}`)
   const rows = await db.select().from(studySessions)
@@ -283,8 +343,9 @@ async function listSessions(db: Database, query: Record<string, unknown> = {}) {
   return rows.map(row => mapSession(row, grouped.get(row.sessionId) || []))
 }
 
-async function listSchedule(db: Database, query: Record<string, unknown> = {}) {
+async function listSchedule(db: Database, query: Record<string, unknown> = {}, userId: string) {
   const conditions = []
+  conditions.push(eq(scheduleEntries.userId, userId))
   if (query.start_date) conditions.push(sql`${scheduleEntries.scheduleDate} >= ${String(query.start_date)}`)
   if (query.end_date) conditions.push(sql`${scheduleEntries.scheduleDate} <= ${String(query.end_date)}`)
   const rows = await db.select().from(scheduleEntries)
@@ -292,14 +353,14 @@ async function listSchedule(db: Database, query: Record<string, unknown> = {}) {
   return rows.map(mapSchedule)
 }
 
-async function appData(db: Database) {
+async function appData(db: Database, userId: string) {
   const [settingsData, applicationRows, tryoutRows, sessions, activityRows, schedules] = await Promise.all([
-    getSettings(db),
-    db.select().from(applications),
-    db.select().from(tryoutScores),
-    listSessions(db),
+    getSettings(db, userId),
+    db.select().from(applications).where(eq(applications.userId, userId)),
+    db.select().from(tryoutScores).where(eq(tryoutScores.userId, userId)),
+    listSessions(db, {}, userId),
     db.select().from(activityTypes),
-    listSchedule(db),
+    listSchedule(db, {}, userId),
   ])
   return {
     settings: settingsData,
@@ -311,49 +372,80 @@ async function appData(db: Database) {
   }
 }
 
-async function saveSettings(db: Transaction, input: unknown) {
+async function saveSettings(db: Transaction, input: unknown, userId: string) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new AppError('Settings object is required.')
-  const rows = await db.select().from(settings)
-  const known = new Set(rows.map((row: typeof settings.$inferSelect) => row.settingKey))
   const values = input as Record<string, unknown>
+  const allowed = new Set([
+    'exam_date',
+    'target_score',
+    'focus_subtests',
+    'daily_study_target',
+    'preferred_session_duration',
+    'timezone',
+  ])
   for (const key of Object.keys(values)) {
-    if (!known.has(key)) throw new AppError(`Unknown setting: ${key}`)
+    if (!allowed.has(key)) throw new AppError(`Unknown setting: ${key}`)
+  }
+  if ('target_score' in values && (
+    typeof values.target_score !== 'number' ||
+    !Number.isInteger(values.target_score) ||
+    values.target_score < 100 ||
+    values.target_score > 1000
+  )) {
+    throw new AppError('target_score must be an integer between 100 and 1000.')
   }
   for (const [key, value] of Object.entries(values)) {
-    await db.update(settings).set({ settingValue: value, updatedAt: new Date() })
-      .where(eq(settings.settingKey, key))
+    await db.insert(settings).values({
+      userId,
+      settingKey: key,
+      settingValue: value,
+      updatedAt: new Date(),
+    }).onConflictDoUpdate({
+      target: [settings.userId, settings.settingKey],
+      set: { settingValue: value, updatedAt: new Date() },
+    })
   }
-  return getSettings(db)
+  const profileValues = {
+    utbkDate: typeof values.exam_date === 'string' ? values.exam_date : undefined,
+    targetScore: typeof values.target_score === 'number' ? values.target_score : undefined,
+    targetUniversity: typeof values.target_university === 'string' ? values.target_university : undefined,
+    targetMajor: typeof values.target_major === 'string' ? values.target_major : undefined,
+    targetSubtests: typeof values.focus_subtests === 'string' ? values.focus_subtests : undefined,
+    updatedAt: new Date(),
+  }
+  await db.update(users).set(profileValues).where(eq(users.id, userId))
+  return getSettings(db, userId)
 }
 
-async function saveApplication(db: Transaction, input: Record<string, unknown>, requestId: string) {
+async function saveApplication(db: Transaction, input: Record<string, unknown>, requestId: string, userId: string) {
   const name = String(input.application_name || '').trim()
   if (!name) throw new AppError('application_name is required.')
   const explicitId = String(input.application_id || '').trim()
   const id = explicitId || requestId
   const [duplicate] = await db.select().from(applications)
-    .where(sql`lower(${applications.applicationName}) = lower(${name})`)
+    .where(and(eq(applications.userId, userId), sql`lower(${applications.applicationName}) = lower(${name})`))
     .limit(1)
   if (duplicate && duplicate.applicationId !== id) throw new AppError('Application name already exists.')
   const [existing] = await db.select().from(applications)
-    .where(eq(applications.applicationId, id)).limit(1)
+    .where(and(eq(applications.applicationId, id), eq(applications.userId, userId))).limit(1)
   if (explicitId && !existing) throw new AppError('Application not found.')
   const now = new Date()
   const values = {
     applicationId: id,
+    userId,
     applicationName: name,
     chartColor: input.chart_color === undefined ? existing?.chartColor || null : String(input.chart_color || ''),
     updatedAt: now,
     legacyData: existing?.legacyData || {},
   }
   const [saved] = existing
-    ? await db.update(applications).set(values).where(eq(applications.applicationId, id)).returning()
+    ? await db.update(applications).set(values).where(and(eq(applications.applicationId, id), eq(applications.userId, userId))).returning()
     : await db.insert(applications).values({ ...values, createdAt: now }).returning()
   if (!saved) throw new AppError('Application save returned no record.')
   return mapApplication(saved)
 }
 
-async function saveTryout(db: Transaction, input: Record<string, unknown>, requestId: string) {
+async function saveTryout(db: Transaction, input: Record<string, unknown>, requestId: string, userId: string) {
   const explicitId = String(input.tryout_id || '').trim()
   const id = explicitId || requestId
   const name = String(input.tryout_name || '').trim()
@@ -366,12 +458,21 @@ async function saveTryout(db: Transaction, input: Record<string, unknown>, reque
   const overallScore = input.overall_score === undefined
     ? undefined
     : optionalNumber(input.overall_score, 'overall_score', 100, 1000)
+  const applicationId = String(input.application_id || '').trim() || null
+  if (applicationId) {
+    const [application] = await db.select().from(applications).where(and(
+      eq(applications.applicationId, applicationId),
+      eq(applications.userId, userId),
+    )).limit(1)
+    if (!application) throw new AppError('Application not found.')
+  }
   const [existing] = await db.select().from(tryoutScores)
-    .where(eq(tryoutScores.tryoutId, id)).limit(1)
+    .where(and(eq(tryoutScores.tryoutId, id), eq(tryoutScores.userId, userId))).limit(1)
   if (explicitId && !existing) throw new AppError('Tryout not found.')
   const values = {
     tryoutId: id,
-    applicationId: String(input.application_id || '').trim() || null,
+    userId,
+    applicationId,
     tryoutName: name,
     tryoutDate: validDate(input.tryout_date, 'tryout_date'),
     ...scores,
@@ -381,23 +482,24 @@ async function saveTryout(db: Transaction, input: Record<string, unknown>, reque
     legacyData: existing?.legacyData || {},
   }
   const [saved] = existing
-    ? await db.update(tryoutScores).set(values).where(eq(tryoutScores.tryoutId, id)).returning()
+    ? await db.update(tryoutScores).set(values).where(and(eq(tryoutScores.tryoutId, id), eq(tryoutScores.userId, userId))).returning()
     : await db.insert(tryoutScores).values({ ...values, createdAt: now }).returning()
   if (!saved) throw new AppError('Tryout save returned no record.')
   return mapTryout(saved)
 }
 
-async function saveSession(db: Transaction, input: Record<string, unknown>, requestId: string) {
+async function saveSession(db: Transaction, input: Record<string, unknown>, requestId: string, userId: string) {
   const id = String(input.session_id || '').trim() || requestId
   const dateValue = validDate(input.study_date, 'study_date')
   const timeValue = validTime(input.start_time, 'start_time')
   const duration = optionalNumber(input.duration_minutes, 'duration_minutes', 1, 1440)
   const codes = Array.isArray(input.subtests) ? [...new Set(input.subtests)] : []
   for (const code of codes) if (!SUBTEST_CODES.includes(String(code))) throw new AppError(`Invalid subtest: ${code}`)
-  const [existing] = await db.select().from(studySessions).where(eq(studySessions.sessionId, id)).limit(1)
+  const [existing] = await db.select().from(studySessions).where(and(eq(studySessions.sessionId, id), eq(studySessions.userId, userId))).limit(1)
   const now = new Date()
   const values = {
     sessionId: id,
+    userId,
     studyDate: dateValue,
     startTime: timeValue,
     durationMinutes: duration,
@@ -406,7 +508,7 @@ async function saveSession(db: Transaction, input: Record<string, unknown>, requ
     legacyData: existing?.legacyData || {},
   }
   const [saved] = existing
-    ? await db.update(studySessions).set(values).where(eq(studySessions.sessionId, id)).returning()
+    ? await db.update(studySessions).set(values).where(and(eq(studySessions.sessionId, id), eq(studySessions.userId, userId))).returning()
     : await db.insert(studySessions).values({ ...values, createdAt: now }).returning()
   if (!saved) throw new AppError('Study session save returned no record.')
   await db.delete(studySessionSubtests).where(eq(studySessionSubtests.sessionId, id))
@@ -421,7 +523,7 @@ async function saveSession(db: Transaction, input: Record<string, unknown>, requ
   return mapSession(saved, codes.map(String))
 }
 
-async function saveSchedule(db: Transaction, input: Record<string, unknown>, requestId: string) {
+async function saveSchedule(db: Transaction, input: Record<string, unknown>, requestId: string, userId: string) {
   const id = String(input.schedule_id || '').trim() || requestId
   const dateValue = validDate(input.schedule_date, 'schedule_date')
   const code = String(input.activity_code || '')
@@ -433,17 +535,18 @@ async function saveSchedule(db: Transaction, input: Record<string, unknown>, req
   const [duplicate] = await db.select().from(scheduleEntries)
     .where(and(eq(scheduleEntries.scheduleDate, dateValue), eq(scheduleEntries.activityCode, code))).limit(1)
   if (duplicate && duplicate.scheduleId !== id) throw new AppError('This activity already exists on this date.')
-  const [existing] = await db.select().from(scheduleEntries).where(eq(scheduleEntries.scheduleId, id)).limit(1)
+  const [existing] = await db.select().from(scheduleEntries).where(and(eq(scheduleEntries.scheduleId, id), eq(scheduleEntries.userId, userId))).limit(1)
   const now = new Date()
   const values = {
     scheduleId: id,
+    userId,
     scheduleDate: dateValue,
     activityCode: code,
     updatedAt: now,
     legacyData: existing?.legacyData || {},
   }
   const [saved] = existing
-    ? await db.update(scheduleEntries).set(values).where(eq(scheduleEntries.scheduleId, id)).returning()
+    ? await db.update(scheduleEntries).set(values).where(and(eq(scheduleEntries.scheduleId, id), eq(scheduleEntries.userId, userId))).returning()
     : await db.insert(scheduleEntries).values({ ...values, createdAt: now }).returning()
   if (!saved) throw new AppError('Schedule save returned no record.')
   return mapSchedule(saved)
@@ -467,19 +570,19 @@ function validateNoteContent(value: unknown): string {
   return serialized
 }
 
-async function loadNote(db: DatabaseExecutor, noteId: string) {
-  const [row] = await db.select().from(notes).where(eq(notes.noteId, noteId)).limit(1)
+async function loadNote(db: DatabaseExecutor, noteId: string, userId: string) {
+  const [row] = await db.select().from(notes).where(and(eq(notes.noteId, noteId), eq(notes.userId, userId))).limit(1)
   if (!row) throw new AppError('Note not found.')
   const [relations, tryout] = await Promise.all([
     db.select().from(noteSubtests).where(eq(noteSubtests.noteId, noteId)),
     row.tryoutId
-      ? db.select().from(tryoutScores).where(eq(tryoutScores.tryoutId, row.tryoutId)).limit(1)
+      ? db.select().from(tryoutScores).where(and(eq(tryoutScores.tryoutId, row.tryoutId), eq(tryoutScores.userId, userId))).limit(1)
       : Promise.resolve([]),
   ])
   return mapNote(row, relations.map((item: typeof noteSubtests.$inferSelect) => item.subtestCode), tryout[0] || null)
 }
 
-async function saveNote(db: Transaction, input: Record<string, unknown>, requestId: string) {
+async function saveNote(db: Transaction, input: Record<string, unknown>, requestId: string, userId: string) {
   const id = String(input.note_id || '').trim() || requestId
   const dateValue = validDate(input.note_date, 'note_date')
   const category = String(input.category || '').toUpperCase()
@@ -496,14 +599,15 @@ async function saveNote(db: Transaction, input: Record<string, unknown>, request
     tryoutId = null
   }
   if (tryoutId) {
-    const [tryout] = await db.select().from(tryoutScores).where(eq(tryoutScores.tryoutId, tryoutId)).limit(1)
+    const [tryout] = await db.select().from(tryoutScores).where(and(eq(tryoutScores.tryoutId, tryoutId), eq(tryoutScores.userId, userId))).limit(1)
     if (!tryout) throw new AppError('Selected Try Out does not exist.')
   }
-  const [existing] = await db.select().from(notes).where(eq(notes.noteId, id)).limit(1)
+  const [existing] = await db.select().from(notes).where(and(eq(notes.noteId, id), eq(notes.userId, userId))).limit(1)
   if (input.note_id && !existing) throw new AppError('Note not found.')
   const now = new Date()
   const values = {
     noteId: id,
+    userId,
     noteDate: dateValue,
     category,
     content,
@@ -512,7 +616,7 @@ async function saveNote(db: Transaction, input: Record<string, unknown>, request
     legacyData: existing?.legacyData || {},
   }
   if (existing) {
-    await db.update(notes).set(values).where(eq(notes.noteId, id))
+    await db.update(notes).set(values).where(and(eq(notes.noteId, id), eq(notes.userId, userId)))
   } else {
     await db.insert(notes).values({ ...values, createdAt: now })
   }
@@ -525,7 +629,7 @@ async function saveNote(db: Transaction, input: Record<string, unknown>, request
       createdAt: now,
     })))
   }
-  return loadNote(db, id)
+  return loadNote(db, id, userId)
 }
 
 function validateVocabulary(
@@ -703,7 +807,7 @@ async function listVocabularies(db: Database, query: Record<string, unknown>) {
   }
 }
 
-async function listNotes(db: Database, query: Record<string, unknown>) {
+async function listNotes(db: Database, query: Record<string, unknown>, userId: string) {
   const page = Math.max(1, Number.parseInt(String(query.page || 1), 10) || 1)
   const perPage = Math.min(50, Math.max(1, Number.parseInt(String(query.per_page || 10), 10) || 10))
   const category = String(query.category || '').trim().toUpperCase()
@@ -713,9 +817,9 @@ async function listNotes(db: Database, query: Record<string, unknown>) {
   if (subtestCode && !SUBTEST_CODES.includes(subtestCode)) throw new AppError('Invalid subtest filter.')
   if (category === 'RANDOM' && subtestCode) throw new AppError('Random notes cannot be filtered by subtest.')
   const [noteRows, relationRows, tryoutRows] = await Promise.all([
-    db.select().from(notes).orderBy(desc(notes.noteDate), desc(notes.createdAt)),
+    db.select().from(notes).where(eq(notes.userId, userId)).orderBy(desc(notes.noteDate), desc(notes.createdAt)),
     db.select().from(noteSubtests),
-    db.select().from(tryoutScores),
+    db.select().from(tryoutScores).where(eq(tryoutScores.userId, userId)),
   ])
   const relations = new Map<string, string[]>()
   for (const relation of relationRows) {
@@ -751,14 +855,19 @@ async function deleteIfExists<TTable extends PgTable, TColumn extends AnyPgColum
   idColumn: TColumn,
   id: unknown,
   name: string,
+  userId?: string,
 ) {
   const value = String(id || '').trim()
   if (!value) throw new AppError(`${name} is required.`)
-  await db.delete(table).where(eq(idColumn, value))
+  const ownershipColumn = 'userId' in table ? (table as unknown as { userId: TColumn }).userId : undefined
+  const condition = ownershipColumn && userId
+    ? and(eq(idColumn, value), eq(ownershipColumn, userId))
+    : eq(idColumn, value)
+  await db.delete(table).where(condition)
   return { deleted: true, [name]: value, id: value }
 }
 
-async function importVocabularyBatch(db: Transaction, payload: Record<string, unknown>) {
+async function importVocabularyBatch(db: Transaction, payload: Record<string, unknown>, userId: string) {
   const importId = requireRequestId(payload.import_id)
   const batchNumber = Number(payload.batch_number)
   const totalRows = Number(payload.total_rows)
@@ -786,8 +895,13 @@ async function importVocabularyBatch(db: Transaction, payload: Record<string, un
   const [savedBatch] = await db.select().from(vocabularyImportBatches).where(and(
     eq(vocabularyImportBatches.importId, importId),
     eq(vocabularyImportBatches.batchNumber, batchNumber),
+    eq(vocabularyImportBatches.userId, userId),
   )).limit(1)
   if (savedBatch) {
+    const savedState = readVocabularyImportState(savedBatch.state)
+    if (savedState.user_id !== userId && !(savedState.user_id === undefined && userId === 'akiraatsuuu')) {
+      throw new AppError('Vocabulary import batch not found.')
+    }
     if (savedBatch.payloadHash !== payloadHash &&
         savedBatch.payloadHash !== legacyBatchDigest &&
         savedBatch.payloadHash !== `${legacyBatchDigest}=`) {
@@ -803,8 +917,13 @@ async function importVocabularyBatch(db: Transaction, payload: Record<string, un
     const [previous] = await db.select().from(vocabularyImportBatches).where(and(
       eq(vocabularyImportBatches.importId, importId),
       eq(vocabularyImportBatches.batchNumber, batchNumber - 1),
+      eq(vocabularyImportBatches.userId, userId),
     )).limit(1)
     if (!previous || previous.status !== 'COMPLETE') throw new AppError('Vocabulary import batches must be processed sequentially.')
+    const previousState = readVocabularyImportState(previous.state)
+    if (previousState.user_id !== userId && !(previousState.user_id === undefined && userId === 'akiraatsuuu')) {
+      throw new AppError('Vocabulary import batch not found.')
+    }
   }
   const existingRows = await db.select({
     vocabularyId: vocabularies.vocabularyId,
@@ -934,14 +1053,15 @@ async function importVocabularyBatch(db: Transaction, payload: Record<string, un
     batchNumber,
     payloadHash,
     status: 'COMPLETE',
-    state: { result, imported },
+    state: { user_id: userId, result, imported },
+    userId,
     createdAt: now,
     updatedAt: now,
   })
   return result
 }
 
-async function executeAppActionInternal(action: string, payload: Record<string, unknown> = {}) {
+async function executeAppActionInternal(action: string, payload: Record<string, unknown> = {}, userId: string) {
   if (action === 'health') {
     return {
       status: 'ok',
@@ -951,18 +1071,18 @@ async function executeAppActionInternal(action: string, payload: Record<string, 
   }
   const db = getDatabase()
   const readActions: Record<string, () => Promise<unknown>> = {
-    getSettings: () => getSettings(db),
-    getAppData: () => appData(db),
-    listApplications: async () => (await db.select().from(applications)).map(mapApplication),
-    listTryouts: async () => (await db.select().from(tryoutScores)).map(mapTryout),
-    listSessions: () => listSessions(db, payload),
+    getSettings: () => getSettings(db, userId),
+    getAppData: () => appData(db, userId),
+    listApplications: async () => (await db.select().from(applications).where(eq(applications.userId, userId))).map(mapApplication),
+    listTryouts: async () => (await db.select().from(tryoutScores).where(eq(tryoutScores.userId, userId))).map(mapTryout),
+    listSessions: () => listSessions(db, payload, userId),
     listActivityTypes: async () => (await db.select().from(activityTypes)).map(mapActivity),
-    listSchedule: () => listSchedule(db, payload),
-    listNotes: () => listNotes(db, payload),
+    listSchedule: () => listSchedule(db, payload, userId),
+    listNotes: () => listNotes(db, payload, userId),
     getNote: async () => {
       const id = String(payload.note_id || '')
       if (!id) throw new AppError('note_id is required.')
-      return loadNote(db, id)
+      return loadNote(db, id, userId)
     },
     listVocabularies: () => listVocabularies(db, payload),
     getVocabulary: async () => {
@@ -977,8 +1097,12 @@ async function executeAppActionInternal(action: string, payload: Record<string, 
       const [batch] = await db.select().from(vocabularyImportBatches).where(and(
         eq(vocabularyImportBatches.importId, importId),
         eq(vocabularyImportBatches.batchNumber, batchNumber),
+        eq(vocabularyImportBatches.userId, userId),
       )).limit(1)
-        const state = batch ? readVocabularyImportState(batch.state) : {}
+      const state = batch ? readVocabularyImportState(batch.state) : {}
+      if (batch && state.user_id !== userId && !(state.user_id === undefined && userId === 'akiraatsuuu')) {
+        return { import_id: importId, batch_number: batchNumber, batch_status: 'not_found' }
+      }
       return batch
         ? { import_id: importId, batch_number: batchNumber, batch_status: 'complete', result: state.result }
         : { import_id: importId, batch_number: batchNumber, batch_status: 'not_found' }
@@ -994,42 +1118,45 @@ async function executeAppActionInternal(action: string, payload: Record<string, 
   return idempotentWrite(action, requestId, payload, async (tx) => {
     switch (action) {
       case 'saveSettings':
-        return saveSettings(tx, payload.settings || {})
+        return saveSettings(tx, payload.settings || {}, userId)
       case 'saveApplication':
-        return saveApplication(tx, data, requestId)
+        return saveApplication(tx, data, requestId, userId)
       case 'deleteApplication':
-        return deleteIfExists(tx, applications, applications.applicationId, payload.application_id, 'application_id')
+        return deleteIfExists(tx, applications, applications.applicationId, payload.application_id, 'application_id', userId)
       case 'saveTryout':
-        return saveTryout(tx, data, requestId)
+        return saveTryout(tx, data, requestId, userId)
       case 'deleteTryout':
-        return deleteIfExists(tx, tryoutScores, tryoutScores.tryoutId, payload.tryout_id, 'tryout_id')
+        return deleteIfExists(tx, tryoutScores, tryoutScores.tryoutId, payload.tryout_id, 'tryout_id', userId)
       case 'saveSession':
-        return saveSession(tx, data, requestId)
+        return saveSession(tx, data, requestId, userId)
       case 'deleteSession':
-        return deleteIfExists(tx, studySessions, studySessions.sessionId, payload.session_id, 'session_id')
+        return deleteIfExists(tx, studySessions, studySessions.sessionId, payload.session_id, 'session_id', userId)
       case 'saveScheduleEntry':
-        return saveSchedule(tx, data, requestId)
+        return saveSchedule(tx, data, requestId, userId)
       case 'deleteScheduleEntry':
-        return deleteIfExists(tx, scheduleEntries, scheduleEntries.scheduleId, payload.schedule_id, 'schedule_id')
+        return deleteIfExists(tx, scheduleEntries, scheduleEntries.scheduleId, payload.schedule_id, 'schedule_id', userId)
       case 'saveNote':
-        return saveNote(tx, data, requestId)
+        return saveNote(tx, data, requestId, userId)
       case 'deleteNote':
-        return deleteIfExists(tx, notes, notes.noteId, payload.note_id, 'note_id')
+        return deleteIfExists(tx, notes, notes.noteId, payload.note_id, 'note_id', userId)
       case 'saveVocabulary':
         return saveVocabulary(tx, String(payload.vocabulary_id || '') || undefined, data)
       case 'deleteVocabulary':
         return deleteIfExists(tx, vocabularies, vocabularies.vocabularyId, payload.vocabulary_id, 'vocabulary_id')
       case 'bulkImportVocabularyBatch':
-        return importVocabularyBatch(tx, payload)
+        return importVocabularyBatch(tx, payload, userId)
       default:
         throw new AppError(`Unknown action: ${action}`)
     }
-  })
+  }, userId)
 }
 
-export async function executeAppAction(action: string, payload: Record<string, unknown> = {}) {
+export async function executeAppAction(action: string, payload: Record<string, unknown> = {}, userId?: string) {
   try {
-    return await executeAppActionInternal(action, payload)
+    if (!['health', 'listVocabularies', 'getVocabulary'].includes(action) && !userId) {
+      throw new AppError('Authentication required.')
+    }
+    return await executeAppActionInternal(action, payload, userId || '')
   } catch (error) {
     if (error instanceof AppError) {
       const message = error.message

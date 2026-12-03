@@ -12,8 +12,9 @@ import {
   PlusSquare,
   Timer,
 } from '@lucide/vue'
-import { computed } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useApp } from '~/composables/useApp'
+import { useAuthSession } from '~/composables/useAuthSession'
 import {
   formatDurationReadable,
   formatIndonesianFull,
@@ -35,6 +36,31 @@ const {
   openStudyForm,
   openTryoutForm,
 } = useApp()
+const { session } = useAuthSession()
+const username = computed(() => session.value?.user?.username || session.value?.user?.name || '')
+const targetChoices = computed(() => settings.value.targetChoices || [])
+const activeChoiceIndex = ref(0)
+const sliderPaused = ref(false)
+let sliderTimer
+
+watch(() => targetChoices.value.length, (count) => {
+  if (activeChoiceIndex.value >= count) activeChoiceIndex.value = 0
+})
+
+function moveChoice(direction) {
+  const count = targetChoices.value.length
+  if (count < 2) return
+  activeChoiceIndex.value = (activeChoiceIndex.value + direction + count) % count
+}
+
+onMounted(() => {
+  sliderTimer = window.setInterval(() => {
+    if (!document.hidden && !sliderPaused.value) moveChoice(1)
+  }, 6000)
+})
+
+onBeforeUnmount(() => window.clearInterval(sliderTimer))
+
 const todayIso = computed(() => getTodayIso(settings.value.timezone || undefined))
 
 const daysLeft = computed(() =>
@@ -93,7 +119,7 @@ const todaySchedule = computed(() => schedules.value[todayIso.value]?.activities
           </span>
         </div>
         <h1 class="font-bebas text-[30px] md:text-[36px] uppercase tracking-normal text-ink mt-0.5 leading-none">
-          MOSHI MOSHI, AKIRAA!
+          MOSHI MOSHI, {{ username }}!
         </h1>
       </div>
       <div class="px-3 py-1.5 bg-surface rounded-lg border-2 border-ink manga-shadow-sm flex items-center gap-1.5 shrink-0">
@@ -155,19 +181,67 @@ const todaySchedule = computed(() => schedules.value[todayIso.value]?.activities
 
         <!-- Target & Focus Comic Bento Grid -->
         <div class="grid grid-cols-2 gap-3">
-          <div class="bg-surface rounded-xl p-3.5 border-2 border-ink manga-shadow-sm flex flex-col justify-between">
-            <div>
-              <div class="flex items-center justify-between">
-                <span class="text-[10px] text-ink-muted uppercase font-bold tracking-wider">PILIHAN 1</span>
-                <GraduationCap class="w-4 h-4 text-secondary" />
+          <div
+            class="bg-surface rounded-xl p-3.5 border-2 border-ink manga-shadow-sm flex flex-col justify-between"
+            @mouseenter="sliderPaused = true"
+            @mouseleave="sliderPaused = false"
+            @focusin="sliderPaused = true"
+            @focusout="sliderPaused = false"
+          >
+            <Transition
+              mode="out-in"
+              enter-active-class="transition duration-150 ease-out"
+              leave-active-class="transition duration-150 ease-in"
+              enter-from-class="opacity-0 translate-y-1"
+              leave-to-class="opacity-0 -translate-y-1"
+            >
+              <div v-if="targetChoices[activeChoiceIndex]" :key="targetChoices[activeChoiceIndex].institutionId || targetChoices[activeChoiceIndex].institutionName">
+                <div class="flex items-center justify-between">
+                  <span class="text-[10px] text-ink-muted uppercase font-bold tracking-wider">PILIHAN {{ activeChoiceIndex + 1 }}</span>
+                  <div class="flex items-center gap-1">
+                    <button v-if="targetChoices.length > 1" type="button" aria-label="Pilihan sebelumnya" class="rounded p-1 hover:bg-surface-container" @click="moveChoice(-1)">
+                      <ChevronRight class="w-4 h-4 rotate-180" />
+                    </button>
+                    <GraduationCap class="w-4 h-4 text-secondary" />
+                    <button v-if="targetChoices.length > 1" type="button" aria-label="Pilihan berikutnya" class="rounded p-1 hover:bg-surface-container" @click="moveChoice(1)">
+                      <ChevronRight class="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+                <div class="mt-1 font-bebas text-[22px] text-ink leading-tight tracking-wide line-clamp-2">
+                  {{ targetChoices[activeChoiceIndex].institutionName }}
+                </div>
+                <div class="text-xs text-ink-muted truncate">{{ targetChoices[activeChoiceIndex].programName }}</div>
+                <div class="mt-2.5 pt-2 border-t border-ink/10 flex items-center justify-between">
+                  <span class="text-[10px] text-ink-muted font-bold">TARGET SKOR</span>
+                  <span class="font-bebas text-[20px] text-primary leading-none tabular-nums">{{ settings.targetScore === null ? '—' : `>${settings.targetScore}` }}</span>
+                </div>
+                <div v-if="targetChoices.length > 1" class="mt-2 flex justify-center gap-1.5" aria-label="Posisi pilihan universitas">
+                  <button
+                    v-for="(_, index) in targetChoices"
+                    :key="index"
+                    type="button"
+                    :aria-label="`Tampilkan pilihan ${index + 1}`"
+                    :aria-current="activeChoiceIndex === index ? 'true' : undefined"
+                    class="h-1.5 rounded-full transition-all"
+                    :class="activeChoiceIndex === index ? 'w-5 bg-primary' : 'w-1.5 bg-ink/25'"
+                    @click="activeChoiceIndex = index"
+                  />
+                </div>
               </div>
-              <div class="mt-1 font-bebas text-[22px] text-ink leading-tight tracking-wide">{{ settings.targetUniversity || '—' }}</div>
-              <div class="text-xs text-ink-muted truncate">{{ settings.targetMajor }}</div>
-            </div>
-            <div class="mt-2.5 pt-2 border-t border-ink/10 flex items-center justify-between">
-              <span class="text-[10px] text-ink-muted font-bold">TARGET SKOR</span>
-              <span class="font-bebas text-[20px] text-primary leading-none tabular-nums">{{ settings.targetScore === null ? '—' : `>${settings.targetScore}` }}</span>
-            </div>
+              <div v-else key="no-choice">
+                <div class="flex items-center justify-between">
+                  <span class="text-[10px] text-ink-muted uppercase font-bold tracking-wider">PILIHAN 1</span>
+                  <GraduationCap class="w-4 h-4 text-secondary" />
+                </div>
+                <div class="mt-1 font-bebas text-[22px] text-ink leading-tight tracking-wide">{{ settings.targetUniversity || '—' }}</div>
+                <div class="text-xs text-ink-muted truncate">{{ settings.targetMajor }}</div>
+                <div class="mt-2.5 pt-2 border-t border-ink/10 flex items-center justify-between">
+                  <span class="text-[10px] text-ink-muted font-bold">TARGET SKOR</span>
+                  <span class="font-bebas text-[20px] text-primary leading-none tabular-nums">{{ settings.targetScore === null ? '—' : `>${settings.targetScore}` }}</span>
+                </div>
+              </div>
+            </Transition>
           </div>
 
           <div class="bg-surface rounded-xl p-3.5 border-2 border-ink manga-shadow-sm flex flex-col justify-between">
@@ -292,6 +366,7 @@ const todaySchedule = computed(() => schedules.value[todayIso.value]?.activities
               </div>
             </div>
           </template>
+
           <div v-else class="p-5 text-center text-xs text-ink-muted">
             Belum ada catatan tryout. Klik <strong>CATAT NILAI</strong> untuk memulai.
           </div>
@@ -320,6 +395,7 @@ const todaySchedule = computed(() => schedules.value[todayIso.value]?.activities
                 </div>
               </div>
             </template>
+
           </div>
 
           <div class="mt-3 pt-2.5 border-t border-ink/10 flex items-center justify-center">
