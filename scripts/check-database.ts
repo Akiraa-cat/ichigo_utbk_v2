@@ -4,7 +4,13 @@ import { getDatabase } from '../server/db'
 import {
   activityTypes,
   applications,
+  kataBakuPairs,
+  kataBakuProgress,
   legacySheetRows,
+  materiContents,
+  materiDrafts,
+  materiFolders,
+  materiProgress,
   noteSubtests,
   notes,
   reminderLogs,
@@ -51,6 +57,12 @@ async function main() {
     ['note_subtests', noteSubtests],
     ['vocabularies', vocabularies],
     ['vocabulary_synonyms', vocabularySynonyms],
+    ['materi_folders', materiFolders],
+    ['materi_contents', materiContents],
+    ['materi_progress', materiProgress],
+    ['kata_baku_pairs', kataBakuPairs],
+    ['kata_baku_progress', kataBakuProgress],
+    ['materi_drafts', materiDrafts],
     ['_request_ledger', requestLedger],
     ['_vocabulary_import_batches', vocabularyImportBatches],
     ['reminder_logs', reminderLogs],
@@ -104,6 +116,42 @@ async function main() {
     select 'vocabulary_synonyms.vocabulary_id', count(*)::int
       from vocabulary_synonyms r left join vocabularies v using (vocabulary_id)
       where v.vocabulary_id is null
+    union all
+    select 'materi_folders.parent_folder_id', count(*)::int
+      from materi_folders f left join materi_folders p on p.folder_id = f.parent_folder_id
+      where f.parent_folder_id is not null and p.folder_id is null
+    union all
+    select 'materi_contents.folder_id', count(*)::int
+      from materi_contents c left join materi_folders f using (folder_id)
+      where f.folder_id is null
+    union all
+    select 'materi_progress.user_id/content_id', count(*)::int
+      from materi_progress p
+      left join users u on u.id = p.user_id
+      left join materi_contents c using (content_id)
+      where u.id is null or c.content_id is null
+    union all
+    select 'materi_progress.non-lesson-content', count(*)::int
+      from materi_progress p
+      join materi_contents c using (content_id)
+      where c.content_type <> 'lesson'
+    union all
+    select 'kata_baku_progress.user_id/pair_id', count(*)::int
+      from kata_baku_progress p
+      left join users u on u.id = p.user_id
+      left join kata_baku_pairs c using (pair_id)
+      where u.id is null or c.pair_id is null
+    union all
+    select 'materi_drafts.user_id/folder_id', count(*)::int
+      from materi_drafts d
+      left join users u on u.id = d.user_id
+      left join materi_folders f on f.folder_id = d.folder_id
+      where u.id is null or f.folder_id is null
+    union all
+    select 'materi_drafts.published_content_id', count(*)::int
+      from materi_drafts d
+      left join materi_contents c on c.content_id = d.published_content_id
+      where d.status = 'approved' and c.content_id is null
   `)
   const orphans = integrity.rows.map(item => ({
     relation: item.relation,

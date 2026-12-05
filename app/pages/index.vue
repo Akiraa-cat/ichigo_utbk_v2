@@ -8,7 +8,9 @@ import {
   ChevronRight,
   Clock,
   GraduationCap,
+  GitBranch,
   Hourglass,
+  Languages,
   PlusSquare,
   Timer,
 } from '@lucide/vue'
@@ -51,6 +53,11 @@ function moveChoice(direction) {
   const count = targetChoices.value.length
   if (count < 2) return
   activeChoiceIndex.value = (activeChoiceIndex.value + direction + count) % count
+}
+
+function selectChoice(index) {
+  if (index === activeChoiceIndex.value) return
+  activeChoiceIndex.value = index
 }
 
 onMounted(() => {
@@ -188,48 +195,59 @@ const todaySchedule = computed(() => schedules.value[todayIso.value]?.activities
             @focusin="sliderPaused = true"
             @focusout="sliderPaused = false"
           >
-            <Transition
-              mode="out-in"
-              enter-active-class="transition duration-150 ease-out"
-              leave-active-class="transition duration-150 ease-in"
-              enter-from-class="opacity-0 translate-y-1"
-              leave-to-class="opacity-0 -translate-y-1"
-            >
-              <div v-if="targetChoices[activeChoiceIndex]" :key="targetChoices[activeChoiceIndex].institutionId || targetChoices[activeChoiceIndex].institutionName">
-                <div class="flex items-center justify-between">
-                  <span class="text-[10px] text-ink-muted uppercase font-bold tracking-wider">PILIHAN {{ activeChoiceIndex + 1 }}</span>
-                  <div class="flex items-center gap-1">
-                    <button v-if="targetChoices.length > 1" type="button" aria-label="Pilihan sebelumnya" class="rounded p-1 hover:bg-surface-container" @click="moveChoice(-1)">
-                      <ChevronRight class="w-4 h-4 rotate-180" />
-                    </button>
-                    <GraduationCap class="w-4 h-4 text-secondary" />
-                    <button v-if="targetChoices.length > 1" type="button" aria-label="Pilihan berikutnya" class="rounded p-1 hover:bg-surface-container" @click="moveChoice(1)">
-                      <ChevronRight class="w-4 h-4" />
-                    </button>
+            <div class="relative isolate min-w-0 overflow-hidden">
+              <div
+                v-if="targetChoices.length"
+                class="flex min-w-0 motion-reduce:transition-none"
+                :class="targetChoices.length > 1 ? 'transition-transform duration-[300ms] ease-in-out' : ''"
+                :style="{
+                  width: `${targetChoices.length * 100}%`,
+                  transform: `translateX(-${activeChoiceIndex * 100 / targetChoices.length}%)`,
+                }"
+              >
+                <section
+                  v-for="(choice, index) in targetChoices"
+                  :key="choice.institutionId || choice.institutionName"
+                  class="min-w-0"
+                  :style="{ flex: `0 0 ${100 / targetChoices.length}%` }"
+                >
+                  <div class="min-h-[210px]">
+                    <div class="flex items-center justify-between">
+                      <span class="text-[10px] text-ink-muted uppercase font-bold tracking-wider">PILIHAN {{ index + 1 }}</span>
+                      <div class="flex items-center gap-1">
+                        <button v-if="targetChoices.length > 1" type="button" aria-label="Pilihan sebelumnya" class="rounded p-1 hover:bg-surface-container" @click="moveChoice(-1)">
+                          <ChevronRight class="w-4 h-4 rotate-180" />
+                        </button>
+                        <GraduationCap class="w-4 h-4 text-secondary" />
+                        <button v-if="targetChoices.length > 1" type="button" aria-label="Pilihan berikutnya" class="rounded p-1 hover:bg-surface-container" @click="moveChoice(1)">
+                          <ChevronRight class="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                    <div class="mt-1 font-bebas text-[22px] text-ink leading-tight tracking-wide line-clamp-2">
+                      {{ choice.institutionName }}
+                    </div>
+                    <div class="text-xs text-ink-muted truncate">{{ choice.programName }}</div>
+                    <div class="mt-2.5 pt-2 border-t border-ink/10 flex items-center justify-between">
+                      <span class="text-[10px] text-ink-muted font-bold">TARGET SKOR</span>
+                      <span class="font-bebas text-[20px] text-primary leading-none tabular-nums">{{ settings.targetScore === null ? '—' : `>${settings.targetScore}` }}</span>
+                    </div>
+                    <div v-if="targetChoices.length > 1" class="mt-2 flex justify-center gap-1.5" aria-label="Posisi pilihan universitas">
+                      <button
+                        v-for="(_, dotIndex) in targetChoices"
+                        :key="dotIndex"
+                        type="button"
+                        :aria-label="`Tampilkan pilihan ${dotIndex + 1}`"
+                        :aria-current="activeChoiceIndex === dotIndex ? 'true' : undefined"
+                        class="h-1.5 rounded-full transition-all"
+                        :class="activeChoiceIndex === dotIndex ? 'w-5 bg-primary' : 'w-1.5 bg-ink/25'"
+                        @click="selectChoice(dotIndex)"
+                      />
+                    </div>
                   </div>
-                </div>
-                <div class="mt-1 font-bebas text-[22px] text-ink leading-tight tracking-wide line-clamp-2">
-                  {{ targetChoices[activeChoiceIndex].institutionName }}
-                </div>
-                <div class="text-xs text-ink-muted truncate">{{ targetChoices[activeChoiceIndex].programName }}</div>
-                <div class="mt-2.5 pt-2 border-t border-ink/10 flex items-center justify-between">
-                  <span class="text-[10px] text-ink-muted font-bold">TARGET SKOR</span>
-                  <span class="font-bebas text-[20px] text-primary leading-none tabular-nums">{{ settings.targetScore === null ? '—' : `>${settings.targetScore}` }}</span>
-                </div>
-                <div v-if="targetChoices.length > 1" class="mt-2 flex justify-center gap-1.5" aria-label="Posisi pilihan universitas">
-                  <button
-                    v-for="(_, index) in targetChoices"
-                    :key="index"
-                    type="button"
-                    :aria-label="`Tampilkan pilihan ${index + 1}`"
-                    :aria-current="activeChoiceIndex === index ? 'true' : undefined"
-                    class="h-1.5 rounded-full transition-all"
-                    :class="activeChoiceIndex === index ? 'w-5 bg-primary' : 'w-1.5 bg-ink/25'"
-                    @click="activeChoiceIndex = index"
-                  />
-                </div>
+                </section>
               </div>
-              <div v-else key="no-choice">
+              <div v-else class="min-h-[210px]">
                 <div class="flex items-center justify-between">
                   <span class="text-[10px] text-ink-muted uppercase font-bold tracking-wider">PILIHAN 1</span>
                   <GraduationCap class="w-4 h-4 text-secondary" />
@@ -241,7 +259,7 @@ const todaySchedule = computed(() => schedules.value[todayIso.value]?.activities
                   <span class="font-bebas text-[20px] text-primary leading-none tabular-nums">{{ settings.targetScore === null ? '—' : `>${settings.targetScore}` }}</span>
                 </div>
               </div>
-            </Transition>
+            </div>
           </div>
 
           <div class="bg-surface rounded-xl p-3.5 border-2 border-ink manga-shadow-sm flex flex-col justify-between">
@@ -315,6 +333,30 @@ const todaySchedule = computed(() => schedules.value[todayIso.value]?.activities
               <div class="min-w-0">
                 <span class="block font-condensed text-base font-bold uppercase leading-tight text-ink">Vocabulary</span>
                 <span class="block text-[11px] leading-snug text-ink-muted">Kumpulan kosakata pilihanmu.</span>
+              </div>
+            </div>
+            <ArrowRight class="h-4 w-4 shrink-0 text-primary transition-transform group-hover:translate-x-0.5" />
+          </NuxtLink>
+          <NuxtLink to="/kata-baku" class="group flex items-center justify-between gap-3 rounded-xl border-2 border-ink border-l-[5px] border-l-primary bg-surface p-3 manga-shadow-sm transition-colors hover:bg-manga-red-soft/30">
+            <div class="flex min-w-0 items-center gap-3">
+              <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-ink/20 bg-manga-red-soft text-primary">
+                <Languages class="h-[18px] w-[18px]" />
+              </div>
+              <div class="min-w-0">
+                <span class="block font-condensed text-base font-bold uppercase leading-tight text-ink">Kata Baku</span>
+                <span class="block text-[11px] leading-snug text-ink-muted">Latihan pasangan kata bahasa Indonesia.</span>
+              </div>
+            </div>
+            <ArrowRight class="h-4 w-4 shrink-0 text-primary transition-transform group-hover:translate-x-0.5" />
+          </NuxtLink>
+          <NuxtLink to="/knowledge-graph" class="group flex items-center justify-between gap-3 rounded-xl border-2 border-ink border-l-[5px] border-l-primary bg-surface p-3 manga-shadow-sm transition-colors hover:bg-manga-red-soft/30">
+            <div class="flex min-w-0 items-center gap-3">
+              <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-ink/20 bg-manga-red-soft text-primary">
+                <GitBranch class="h-[18px] w-[18px]" />
+              </div>
+              <div class="min-w-0">
+                <span class="block font-condensed text-base font-bold uppercase leading-tight text-ink">Knowledge Graph</span>
+                <span class="block text-[11px] leading-snug text-ink-muted">Jelajahi hubungan antar topik UTBK.</span>
               </div>
             </div>
             <ArrowRight class="h-4 w-4 shrink-0 text-primary transition-transform group-hover:translate-x-0.5" />

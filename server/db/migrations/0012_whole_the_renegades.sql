@@ -1,0 +1,2 @@
+DROP INDEX "kata_baku_pairs_standard_word_uq";--> statement-breakpoint
+CREATE UNIQUE INDEX "kata_baku_pairs_standard_word_uq" ON "kata_baku_pairs" USING btree (lower("standard_word")) WHERE "kata_baku_pairs"."archived_at" IS NULL;

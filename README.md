@@ -67,7 +67,21 @@ own required fields and are not sent to Gemini.
 - Error notes with rich text, tryout references, search, filters, and pagination
 - Personal vocabulary with synonyms, detail/search/filter, alphabet counts,
   pagination, and CSV import
+- Shared Materi library with hierarchical folders and structured lessons
+- Shared Kata Baku library with personal mastery filters, flash cards, O/X
+  study, searchable word pairs, pair management, and CSV import
 - Settings, PWA installation, and browser-generated tryout PDF reports
+
+The authenticated `/api/materi` library contains learning lessons only.
+Folders and approved learning content are shared; AI-generated lessons remain
+private drafts through preview and revision, and only approval publishes shared
+content. Indonesian standard-word pairs live independently in Kata Baku, with
+per-user card and answer progress. Forms with uncertain classifications are
+shown with review notes and excluded from Study Mode answer keys. English
+Vocabulary remains the existing personal vocabulary feature. Kata Baku imports
+and AI suggestions require review; AI suggestions are drafts until explicitly
+approved. The AI helper does not query KBBI directly and does not fabricate
+dictionary references or verification claims.
 
 The vocabulary CSV UI accepts UTF-8 files up to 2 MB and 500 non-empty rows. It
 previews parsed rows and submits sequential 25-row batches. CSV parsing handles

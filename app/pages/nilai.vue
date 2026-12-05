@@ -169,6 +169,11 @@ const pointsForPlatform = (platformId) =>
   recordsForPlatform(platformId)
     .map((record) => `${xForDate(record.date)},${yFromScore(getScoreValue(record))}`)
     .join(' ')
+const pointsForAll = computed(() =>
+  filteredTryouts.value
+    .map((record) => `${xForDate(record.date)},${yFromScore(getScoreValue(record))}`)
+    .join(' '),
+)
 </script>
 
 <template>
@@ -249,7 +254,7 @@ const pointsForPlatform = (platformId) =>
         </span>
         <div class="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
           <button type="button" @click="selectedPlatform = 'ALL'" class="shrink-0 px-3 py-1.5 rounded-lg text-[11px] uppercase tracking-wider font-bold border border-ink cursor-pointer transition-colors" :class="selectedPlatform === 'ALL' ? 'bg-ink text-surface manga-shadow-sm' : 'bg-surface text-ink hover:bg-surface-container'">
-            SEMUA
+            ALL
           </button>
           <button v-for="pf in platforms" :key="pf.id" type="button" @click="selectedPlatform = pf.id" class="shrink-0 px-3 py-1.5 rounded-lg text-[11px] uppercase tracking-wider font-bold border border-ink flex items-center gap-1.5 cursor-pointer transition-colors" :class="selectedPlatform === pf.id ? 'bg-ink text-surface manga-shadow-sm' : 'bg-surface text-ink hover:bg-surface-container'">
             <span class="w-2.5 h-2.5 rounded-full inline-block border border-ink/30" :style="{ backgroundColor: pf.colorHex }" />
@@ -297,7 +302,13 @@ const pointsForPlatform = (platformId) =>
           </div>
 
           <!-- Legend -->
-          <div class="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+          <div v-if="selectedPlatform === 'ALL'" class="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+            <div class="flex items-center gap-1.5">
+              <span class="h-1.5 w-3.5 rounded-full bg-primary" />
+              <span class="text-[11px] font-bold text-ink">All Aplikasi</span>
+            </div>
+          </div>
+          <div v-else class="flex flex-wrap items-center gap-x-4 gap-y-1.5">
             <div v-for="pf in visiblePlatforms" :key="pf.id" class="flex items-center gap-1.5">
               <span class="w-3.5 h-1.5 rounded-full" :style="{ backgroundColor: pf.colorHex }" />
               <span class="text-[11px] font-bold text-ink">{{ pf.name }}</span>
@@ -309,7 +320,7 @@ const pointsForPlatform = (platformId) =>
         <div v-if="activeRecord" class="bg-surface-container-low text-ink px-3 py-1.5 rounded-lg border border-ink/20 flex items-center justify-between gap-2 max-w-70 ml-auto">
           <div class="flex items-center gap-1.5 truncate">
             <span class="w-2.5 h-2.5 rounded-full shrink-0" :style="{ backgroundColor: activePlatform?.colorHex }" />
-            <span class="text-xs font-bold text-ink truncate">{{ activePlatform?.name || 'Aplikasi tidak tersedia' }} • {{ formatIndonesianShortDate(activeRecord.date) }}</span>
+            <span class="text-xs font-bold text-ink truncate">{{ activePlatform?.name || 'Aplikasi tidak tersedia' }} • {{ activeRecord.title }} • {{ formatIndonesianShortDate(activeRecord.date) }}</span>
           </div>
           <div class="text-right shrink-0 flex items-baseline gap-1">
             <span class="font-bebas text-xl text-primary leading-none tabular-nums">{{ getScoreValue(activeRecord) }}</span>
@@ -335,6 +346,15 @@ const pointsForPlatform = (platformId) =>
 
             <!-- Target Label Badge -->
             <template v-if="settings.targetScore !== null">
+              <line
+                :x1="34"
+                :x2="332"
+                :y1="yFromScore(settings.targetScore)"
+                :y2="yFromScore(settings.targetScore)"
+                stroke="#171717"
+                stroke-width="1.5"
+                stroke-dasharray="5,4"
+              />
               <rect x="258" :y="yFromScore(settings.targetScore) - 12" width="74" height="14" rx="2" fill="#ffdad8" />
               <text x="295" :y="yFromScore(settings.targetScore) - 2" font-size="8.5" font-weight="800" fill="#ad2933" text-anchor="middle">
                 TARGET {{ settings.targetScore }}
@@ -352,8 +372,14 @@ const pointsForPlatform = (platformId) =>
               </text>
             </g>
 
-            <!-- Platform Polylines & Interactive Dots -->
-            <g v-for="pf in visiblePlatforms" :key="pf.id">
+            <template v-if="selectedPlatform === 'ALL'">
+              <polyline v-if="filteredTryouts.length > 1" fill="none" :points="pointsForAll" stroke="#ad2933" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
+              <g v-for="record in filteredTryouts" :key="record.id" class="cursor-pointer" @click="activePointId = record.id">
+                <circle v-if="activeRecord?.id === record.id" :cx="xForDate(record.date)" :cy="yFromScore(getScoreValue(record))" r="7.5" fill="none" stroke="#ad2933" stroke-width="1.5" stroke-dasharray="2,2" opacity="0.8" />
+                <circle :cx="xForDate(record.date)" :cy="yFromScore(getScoreValue(record))" :r="activeRecord?.id === record.id ? 5 : 4" :fill="activeRecord?.id === record.id ? '#ad2933' : '#FFFEFC'" :stroke="activeRecord?.id === record.id ? '#FFFEFC' : '#ad2933'" stroke-width="2.2" />
+              </g>
+            </template>
+            <g v-else v-for="pf in visiblePlatforms" :key="pf.id">
               <template v-if="recordsForPlatform(pf.id).length > 0">
                 <polyline v-if="recordsForPlatform(pf.id).length > 1" fill="none" :points="pointsForPlatform(pf.id)" :stroke="pf.colorHex" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
                 <g v-for="record in recordsForPlatform(pf.id)" :key="record.id" class="cursor-pointer" @click="activePointId = record.id">

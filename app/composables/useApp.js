@@ -10,6 +10,7 @@ const TAB_PATHS = {
   nilai: '/nilai',
   agenda: '/agenda',
   jadwal: '/jadwal',
+  materi: '/materi',
   data: '/data',
 }
 
@@ -161,7 +162,9 @@ export function useApp() {
   const isAddPlatformOpen = useState('ichigo-add-platform-open', () => false)
   const editingApplication = useState('ichigo-edit-application', () => null)
   const route = computed(() => {
+    if (currentRoute.path === '/kalkulator') return { type: 'calculator' }
     if (currentRoute.path === '/settings') return { type: 'settings' }
+    if (currentRoute.path.startsWith('/kata-baku')) return { type: 'kata_baku' }
     if (currentRoute.path === '/vocabularies/tulis') return { type: 'vocabulary_form' }
     if (currentRoute.path.startsWith('/vocabularies')) return { type: 'vocabulary' }
     if (currentRoute.path === '/memori') return { type: 'tab', tab: 'beranda' }

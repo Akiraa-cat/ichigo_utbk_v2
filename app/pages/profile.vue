@@ -2,19 +2,21 @@
 import { onMounted, ref } from 'vue'
 import { AlertTriangle, ArrowLeft, Eye, EyeOff, LoaderCircle, LogOut, Trash2 } from '@lucide/vue'
 import { useAuthSession } from '~/composables/useAuthSession'
+import { useApp } from '~/composables/useApp'
 
 definePageMeta({ layout: false })
 
 const emptyChoice = () => ({ institutionId: null, institutionName: '', programId: null, programName: '' })
+const SUBTEST_CODES = ['PU', 'PPU', 'PBM', 'PK', 'LBI', 'LBE', 'PM']
 const router = useRouter()
 const { clearSession, refreshSession } = useAuthSession()
+const { resetData } = useApp()
 const profile = ref({
   name: '',
   fullName: '',
-  schoolName: '',
-  educationLevel: '',
   targetScore: null,
   utbkDate: '2027-04-23',
+  targetSubtests: [],
   choice1: emptyChoice(),
   choice2: emptyChoice(),
 })
@@ -34,6 +36,10 @@ onMounted(async () => {
   try {
     const data = await $fetch('/api/profile')
     profile.value = { ...profile.value, ...data.profile, name: data.name, fullName: data.profile.fullName || data.name }
+    profile.value.targetSubtests = String(data.profile.targetSubtests || '')
+      .split(',')
+      .map((code) => code.trim())
+      .filter((code) => SUBTEST_CODES.includes(code))
     initialChoices.value = {
       choice1: { ...profile.value.choice1 },
       choice2: { ...profile.value.choice2 },
@@ -68,9 +74,8 @@ async function saveProfile() {
   const body = {
     name: profile.value.fullName,
     fullName: profile.value.fullName,
-    schoolName: profile.value.schoolName,
-    educationLevel: profile.value.educationLevel,
     utbkDate: profile.value.utbkDate,
+    targetSubtests: profile.value.targetSubtests.join(','),
     ...(profile.value.targetScore !== null ? { targetScore: profile.value.targetScore } : {}),
   }
   for (const key of ['choice1', 'choice2']) {
@@ -140,7 +145,10 @@ async function confirmLogout() {
   errorMessage.value = ''
   try {
     await $fetch('/api/auth/sign-out', { method: 'POST', body: {} })
+    const remainingSession = await refreshSession(true)
+    if (remainingSession?.user) throw new Error('Server session tetap aktif setelah logout.')
     clearSession()
+    resetData()
     logoutDialogOpen.value = false
     await navigateTo('/login')
   } catch (error) {
@@ -183,25 +191,41 @@ async function deleteAccount() {
       <label class="text-xs font-bold uppercase">Nama
         <input v-model.trim="profile.fullName" required class="mt-1 w-full border border-ink/30 rounded-lg px-3 py-2.5 bg-surface-container" />
       </label>
-      <label class="text-xs font-bold uppercase">Asal sekolah
-        <input v-model.trim="profile.schoolName" class="mt-1 w-full border border-ink/30 rounded-lg px-3 py-2.5 bg-surface-container" />
-      </label>
-      <label class="text-xs font-bold uppercase">Jenjang
-        <input v-model.trim="profile.educationLevel" class="mt-1 w-full border border-ink/30 rounded-lg px-3 py-2.5 bg-surface-container" />
-      </label>
       <TargetChoicePicker
         id="profile-choice-1"
         v-model="profile.choice1"
-        title="Pilihan pertama (wajib)"
+        title="Pilihan pertama"
         class="sm:col-span-2"
       />
       <TargetChoicePicker
         id="profile-choice-2"
         v-model="profile.choice2"
-        title="Pilihan kedua (opsional)"
+        title="Pilihan kedua"
         optional
         class="sm:col-span-2"
       />
+      <fieldset class="sm:col-span-2">
+        <legend class="text-xs font-bold uppercase text-ink">Subtes Utama (Bobot)</legend>
+        <p class="mt-1 text-xs text-ink-muted">Pilih subtes yang ingin menjadi fokus utama.</p>
+        <div class="mt-2 flex flex-wrap gap-2">
+          <button
+            v-for="code in SUBTEST_CODES"
+            :key="code"
+            type="button"
+            :aria-pressed="profile.targetSubtests.includes(code)"
+            :class="profile.targetSubtests.includes(code)
+              ? 'border-primary bg-primary text-on-primary'
+              : 'border-ink/25 bg-white text-ink hover:border-primary'"
+            class="inline-flex min-w-14 items-center justify-center gap-1 rounded-full border px-3 py-2 text-xs font-bold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+            @click="profile.targetSubtests = profile.targetSubtests.includes(code)
+              ? profile.targetSubtests.filter((item) => item !== code)
+              : [...profile.targetSubtests, code]"
+          >
+            <span v-if="profile.targetSubtests.includes(code)" aria-hidden="true">✓</span>
+            {{ code }}
+          </button>
+        </div>
+      </fieldset>
       <label class="text-xs font-bold uppercase">Target nilai UTBK (100–1000)
         <input v-model.number="profile.targetScore" type="number" min="100" max="1000" step="1" class="mt-1 w-full border border-ink/30 rounded-lg px-3 py-2.5 bg-surface-container" />
       </label>

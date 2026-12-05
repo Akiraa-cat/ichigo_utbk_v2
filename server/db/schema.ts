@@ -323,6 +323,126 @@ export const vocabularySynonyms = pgTable('vocabulary_synonyms', {
   index('vocabulary_synonyms_vocabulary_id_sort_idx').on(table.vocabularyId, table.sortOrder),
 ])
 
+export const materiFolders = pgTable('materi_folders', {
+  folderId: text('folder_id').primaryKey(),
+  parentFolderId: text('parent_folder_id'),
+  name: text('name').notNull(),
+  slug: text('slug').notNull().unique(),
+  description: text('description'),
+  sortOrder: integer('sort_order').notNull().default(0),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, table => [
+  foreignKey({
+    name: 'materi_folders_parent_fk',
+    columns: [table.parentFolderId],
+    foreignColumns: [table.folderId],
+  }).onDelete('cascade').onUpdate('cascade'),
+  index('materi_folders_parent_sort_idx').on(table.parentFolderId, table.sortOrder),
+])
+
+export const materiContents = pgTable('materi_contents', {
+  contentId: text('content_id').primaryKey(),
+  folderId: text('folder_id').notNull().references(() => materiFolders.folderId, { onDelete: 'cascade', onUpdate: 'cascade' }),
+  contentType: text('content_type').notNull().default('lesson'),
+  title: text('title').notNull(),
+  contentData: jsonb('content_data').notNull().default({}),
+  reviewStatus: text('review_status').notNull().default('not_required'),
+  sortOrder: integer('sort_order').notNull().default(0),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, table => [
+  index('materi_contents_folder_sort_idx').on(table.folderId, table.sortOrder),
+  index('materi_contents_type_idx').on(table.contentType),
+  check('materi_contents_type_chk', sql`${table.contentType} = 'lesson'`),
+  check('materi_contents_review_status_chk', sql`${table.reviewStatus} in ('not_required', 'review_required', 'verified')`),
+])
+
+export type KataBakuFormClassification = 'nonstandard' | 'standard_variant' | 'needs_review'
+export type KataBakuWordForm = {
+  word: string
+  classification: KataBakuFormClassification
+}
+
+export const kataBakuPairs = pgTable('kata_baku_pairs', {
+  pairId: text('pair_id').primaryKey(),
+  groupNumber: integer('group_number').notNull().default(1),
+  standardWord: text('standard_word').notNull(),
+  wordForms: jsonb('word_forms').$type<KataBakuWordForm[]>().notNull().default([]),
+  definition: text('definition'),
+  exampleUsage: text('example_usage'),
+  kbbiReference: text('kbbi_reference'),
+  reviewNote: text('review_note'),
+  sourceNote: text('source_note'),
+  reviewStatus: text('review_status').notNull().default('review_required'),
+  sortOrder: integer('sort_order').notNull().default(0),
+  archivedAt: timestamp('archived_at', { withTimezone: true, mode: 'date' }),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, table => [
+  uniqueIndex('kata_baku_pairs_standard_word_uq')
+    .on(sql`lower(${table.standardWord})`)
+    .where(sql`${table.archivedAt} IS NULL`),
+  index('kata_baku_pairs_group_sort_idx').on(table.groupNumber, table.sortOrder),
+  index('kata_baku_pairs_sort_idx').on(table.sortOrder, table.standardWord),
+  check('kata_baku_pairs_word_forms_array_chk', sql`jsonb_typeof(${table.wordForms}) = 'array'`),
+  check('kata_baku_pairs_review_status_chk', sql`${table.reviewStatus} in ('review_required', 'verified')`),
+])
+
+export const kataBakuProgress = pgTable('kata_baku_progress', {
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade', onUpdate: 'cascade' }),
+  pairId: text('pair_id').notNull().references(() => kataBakuPairs.pairId, { onDelete: 'cascade', onUpdate: 'cascade' }),
+  masteryStatus: text('mastery_status').notNull().default('unlearned'),
+  flashcardsCompleted: integer('flashcards_completed').notNull().default(0),
+  studyAttempts: integer('study_attempts').notNull().default(0),
+  correctAnswers: integer('correct_answers').notNull().default(0),
+  incorrectAnswers: integer('incorrect_answers').notNull().default(0),
+  lastReviewedAt: timestamp('last_reviewed_at', { withTimezone: true, mode: 'date' }),
+  updatedAt: updatedAt(),
+}, table => [
+  primaryKey({ columns: [table.userId, table.pairId], name: 'kata_baku_progress_user_pair_pk' }),
+  index('kata_baku_progress_pair_idx').on(table.pairId),
+  check('kata_baku_progress_mastery_status_chk', sql`${table.masteryStatus} in ('unlearned', 'mastered')`),
+  check('kata_baku_progress_counts_chk', sql`${table.flashcardsCompleted} >= 0 and ${table.studyAttempts} >= 0 and ${table.correctAnswers} >= 0 and ${table.incorrectAnswers} >= 0 and ${table.correctAnswers} + ${table.incorrectAnswers} = ${table.studyAttempts}`),
+])
+
+export const materiProgress = pgTable('materi_progress', {
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade', onUpdate: 'cascade' }),
+  contentId: text('content_id').notNull().references(() => materiContents.contentId, { onDelete: 'cascade', onUpdate: 'cascade' }),
+  masteryStatus: text('mastery_status').notNull().default('unlearned'),
+  attempts: integer('attempts').notNull().default(0),
+  correctAttempts: integer('correct_attempts').notNull().default(0),
+  lastReviewedAt: timestamp('last_reviewed_at', { withTimezone: true, mode: 'date' }),
+  updatedAt: updatedAt(),
+}, table => [
+  primaryKey({ columns: [table.userId, table.contentId], name: 'materi_progress_user_content_pk' }),
+  index('materi_progress_content_idx').on(table.contentId),
+  check('materi_progress_mastery_status_chk', sql`${table.masteryStatus} in ('unlearned', 'mastered')`),
+  check('materi_progress_attempts_chk', sql`${table.attempts} >= 0 and ${table.correctAttempts} >= 0 and ${table.correctAttempts} <= ${table.attempts}`),
+])
+
+export const materiDrafts = pgTable('materi_drafts', {
+  draftId: text('draft_id').primaryKey(),
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade', onUpdate: 'cascade' }),
+  folderId: text('folder_id').notNull().references(() => materiFolders.folderId, { onDelete: 'cascade', onUpdate: 'cascade' }),
+  topic: text('topic').notNull(),
+  title: text('title').notNull(),
+  contentData: jsonb('content_data').notNull(),
+  status: text('status').notNull().default('draft'),
+  publishedContentId: text('published_content_id').references(() => materiContents.contentId, { onDelete: 'cascade', onUpdate: 'cascade' }),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, table => [
+  index('materi_drafts_user_status_updated_idx').on(table.userId, table.status, table.updatedAt),
+  index('materi_drafts_folder_status_idx').on(table.folderId, table.status),
+  uniqueIndex('materi_drafts_published_content_uq').on(table.publishedContentId),
+  check('materi_drafts_status_chk', sql`${table.status} in ('draft', 'approved', 'declined')`),
+  check(
+    'materi_drafts_approval_content_chk',
+    sql`(${table.status} = 'approved' and ${table.publishedContentId} is not null) or (${table.status} <> 'approved' and ${table.publishedContentId} is null)`,
+  ),
+])
+
 export const requestLedger = pgTable('_request_ledger', {
   requestId: text('request_id').primaryKey(),
   action: text('action').notNull(),
@@ -396,6 +516,12 @@ export const schema = {
   noteSubtests,
   vocabularies,
   vocabularySynonyms,
+  materiFolders,
+  materiContents,
+  kataBakuPairs,
+  kataBakuProgress,
+  materiProgress,
+  materiDrafts,
   requestLedger,
   vocabularyImportBatches,
   reminderLogs,

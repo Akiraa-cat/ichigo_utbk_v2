@@ -1,5 +1,6 @@
 <script setup>
 import {
+  ArrowLeft,
   CloudUpload,
   Database,
   Edit3,
@@ -79,6 +80,9 @@ async function exportScoreReportPdf() {
 
 <template>
   <div class="flex flex-col gap-5 pb-4">
+    <NuxtLink to="/" class="inline-flex min-h-10 w-fit items-center gap-2 rounded-lg border-2 border-ink bg-surface px-3 py-2 text-xs font-bold manga-shadow-sm hover:bg-manga-red-soft">
+      <ArrowLeft class="h-4 w-4" /> Kembali
+    </NuxtLink>
     <!-- CONTEXT & HEADER SUB-BAR -->
     <div class="relative bg-surface p-4 rounded-xl border-2 border-ink manga-shadow overflow-hidden">
       <div class="absolute -right-6 -bottom-6 w-24 h-24 manga-dots opacity-15 pointer-events-none rotate-12" />

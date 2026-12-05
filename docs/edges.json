@@ -1,0 +1,258 @@
+[
+  {
+    "id": "edge-001",
+    "source_id": "ichigo-root",
+    "target_id": "cat-fnd",
+    "relationship_type": "contains",
+    "description": "ICHIGO menaungi kategori internal prasyarat Fundamental.",
+    "evidence_status": "verified"
+  },
+  {
+    "id": "edge-002",
+    "source_id": "ichigo-root",
+    "target_id": "cat-pu",
+    "relationship_type": "contains",
+    "description": "ICHIGO menaungi subtes resmi Penalaran Umum.",
+    "evidence_status": "verified"
+  },
+  {
+    "id": "edge-003",
+    "source_id": "ichigo-root",
+    "target_id": "cat-ppu",
+    "relationship_type": "contains",
+    "description": "ICHIGO menaungi subtes resmi Pengetahuan dan Pemahaman Umum.",
+    "evidence_status": "verified"
+  },
+  {
+    "id": "edge-004",
+    "source_id": "ichigo-root",
+    "target_id": "cat-pbm",
+    "relationship_type": "contains",
+    "description": "ICHIGO menaungi subtes resmi Pemahaman Bacaan dan Menulis.",
+    "evidence_status": "verified"
+  },
+  {
+    "id": "edge-005",
+    "source_id": "ichigo-root",
+    "target_id": "cat-pk",
+    "relationship_type": "contains",
+    "description": "ICHIGO menaungi subtes resmi Pengetahuan Kuantitatif.",
+    "evidence_status": "verified"
+  },
+  {
+    "id": "edge-006",
+    "source_id": "ichigo-root",
+    "target_id": "cat-lbi",
+    "relationship_type": "contains",
+    "description": "ICHIGO menaungi subtes resmi Literasi dalam Bahasa Indonesia.",
+    "evidence_status": "verified"
+  },
+  {
+    "id": "edge-007",
+    "source_id": "ichigo-root",
+    "target_id": "cat-lbe",
+    "relationship_type": "contains",
+    "description": "ICHIGO menaungi subtes resmi Literasi dalam Bahasa Inggris.",
+    "evidence_status": "verified"
+  },
+  {
+    "id": "edge-008",
+    "source_id": "ichigo-root",
+    "target_id": "cat-pm",
+    "relationship_type": "contains",
+    "description": "ICHIGO menaungi subtes resmi Penalaran Matematika.",
+    "evidence_status": "verified"
+  },
+  {
+    "id": "edge-009",
+    "source_id": "fnd-mat-bil-01-b",
+    "target_id": "fnd-mat-bil-02-a",
+    "relationship_type": "prerequisite_of",
+    "description": "Operasi aritmetika bilangan bulat merupakan prasyarat wajib sebelum mempelajari operasi pecahan.",
+    "evidence_status": "verified"
+  },
+  {
+    "id": "edge-010",
+    "source_id": "fnd-mat-bil-02-a",
+    "target_id": "fnd-mat-bil-02-b",
+    "relationship_type": "prerequisite_of",
+    "description": "Pemahaman konsep dan operasi pecahan mendasari konversi dan perhitungan desimal serta persentase.",
+    "evidence_status": "verified"
+  },
+  {
+    "id": "edge-011",
+    "source_id": "fnd-mat-bil-02-a",
+    "target_id": "fnd-mat-bil-03-a",
+    "relationship_type": "prerequisite_of",
+    "description": "Konsep pecahan menjadi dasar penyederhanaan rasio dan laju satuan.",
+    "evidence_status": "verified"
+  },
+  {
+    "id": "edge-012",
+    "source_id": "fnd-mat-bil-03-a",
+    "target_id": "fnd-mat-bil-03-b",
+    "relationship_type": "prerequisite_of",
+    "description": "Penguasaan rasio dan skala diperlukan untuk memodelkan perbandingan senilai dan berbalik nilai.",
+    "evidence_status": "verified"
+  },
+  {
+    "id": "edge-013",
+    "source_id": "fnd-mat-bil-01-c",
+    "target_id": "fnd-mat-alj-01",
+    "relationship_type": "prerequisite_of",
+    "description": "Sifat distributif, komutatif, dan asosiatif menjadi dasar manipulasi suku bentuk aljabar.",
+    "evidence_status": "verified"
+  },
+  {
+    "id": "edge-014",
+    "source_id": "fnd-mat-bil-03-b",
+    "target_id": "pm-eko",
+    "relationship_type": "applied_in",
+    "description": "Perbandingan senilai dan berbalik nilai diaplikasikan secara langsung dalam masalah laju kerja bersama, kecepatan, dan campuran pada Penalaran Matematika.",
+    "evidence_status": "verified"
+  },
+  {
+    "id": "edge-015",
+    "source_id": "fnd-mat-bil-02-b",
+    "target_id": "pu-kua-hub",
+    "relationship_type": "applied_in",
+    "description": "Perhitungan persentase dan desimal dasar digunakan pada soal aritmetika sederhana di Penalaran Kuantitatif PU.",
+    "evidence_status": "verified"
+  },
+  {
+    "id": "edge-016",
+    "source_id": "fnd-mat-bil-04",
+    "target_id": "pk-bil",
+    "relationship_type": "prerequisite_of",
+    "description": "Pangkat dan bentuk akar dasar menjadi prasyarat untuk manipulasi eksponen rasional dan logaritma di Pengetahuan Kuantitatif.",
+    "evidence_status": "verified"
+  },
+  {
+    "id": "edge-017",
+    "source_id": "fnd-mat-alj",
+    "target_id": "pk-alj",
+    "relationship_type": "prerequisite_of",
+    "description": "Dasar aljabar dan koordinat menjadi prasyarat bagi penyelesaian SPL, persamaan kuadrat, dan pertidaksamaan di PK.",
+    "evidence_status": "verified"
+  },
+  {
+    "id": "edge-018",
+    "source_id": "pk-fun",
+    "target_id": "pm-alj",
+    "relationship_type": "applied_in",
+    "description": "Konsep fungsi linear dan fungsi kuadrat pada PK diaplikasikan dalam pemodelan titik impas dan optimasi kontekstual pada PM.",
+    "evidence_status": "verified"
+  },
+  {
+    "id": "edge-019",
+    "source_id": "pk-geo",
+    "target_id": "pm-geo",
+    "relationship_type": "applied_in",
+    "description": "Teorema Pythagoras, kesebangunan, dan volume bangun ruang pada PK diaplikasikan dalam pengukuran tidak langsung dan kapasitas ruang pada PM.",
+    "evidence_status": "verified"
+  },
+  {
+    "id": "edge-020",
+    "source_id": "pk-stp",
+    "target_id": "pm-dat",
+    "relationship_type": "applied_in",
+    "description": "Ukuran pemusatan data dan peluang dasar pada PK diaplikasikan pada pengambilan keputusan berbasis data statistik kontekstual di PM.",
+    "evidence_status": "verified"
+  },
+  {
+    "id": "edge-021",
+    "source_id": "fnd-log-prp-02",
+    "target_id": "pu-ded-kon",
+    "relationship_type": "prerequisite_of",
+    "description": "Operator logika implikasi, negasi, dan kontraposisi menjadi fondasi penarikan kesimpulan kondisional pada Penalaran Deduktif.",
+    "evidence_status": "verified"
+  },
+  {
+    "id": "edge-022",
+    "source_id": "fnd-log-prp-02",
+    "target_id": "pk-str",
+    "relationship_type": "related_to",
+    "description": "Penalaran syarat perlu dan syarat cukup membantu evaluasi kecukupan pernyataan (1) dan (2) pada soal Data Sufficiency di PK.",
+    "evidence_status": "verified"
+  },
+  {
+    "id": "edge-023",
+    "source_id": "fnd-log-pnl",
+    "target_id": "pu-ind",
+    "relationship_type": "prerequisite_of",
+    "description": "Prinsip induksi, klasifikasi, analogi dasar, dan kausalitas mendasari evaluasi argumen dan generalisasi pada Penalaran Induktif.",
+    "evidence_status": "verified"
+  },
+  {
+    "id": "edge-024",
+    "source_id": "fnd-ind-lin",
+    "target_id": "ppu-mor",
+    "relationship_type": "prerequisite_of",
+    "description": "Pengetahuan dasar morfologi dan kelas kata menjadi prasyarat analisis makna imbuhan dan pemajemukan pada PPU.",
+    "evidence_status": "verified"
+  },
+  {
+    "id": "edge-025",
+    "source_id": "fnd-ind-lin",
+    "target_id": "pbm-per",
+    "relationship_type": "prerequisite_of",
+    "description": "Identifikasi fungsi sintaksis S-P-O-Pel-Ket menjadi prasyarat perbaikan kalimat efektif dan penghilangan kata mubazir pada PBM.",
+    "evidence_status": "verified"
+  },
+  {
+    "id": "edge-026",
+    "source_id": "fnd-ind-wac",
+    "target_id": "pbm-tat",
+    "relationship_type": "prerequisite_of",
+    "description": "Pemahaman piranti kohesi dan koherensi mendasari pengurutan dan penempatan kalimat dalam paragraf pada PBM.",
+    "evidence_status": "verified"
+  },
+  {
+    "id": "edge-027",
+    "source_id": "ppu-lek",
+    "target_id": "lbi-mem",
+    "relationship_type": "related_to",
+    "description": "Kemampuan menentukan makna kata kontekstual dan relasi semantik pada PPU mendukung pemahaman terminologi bidang ilmu pada LBI.",
+    "evidence_status": "verified"
+  },
+  {
+    "id": "edge-028",
+    "source_id": "fnd-ing-lek",
+    "target_id": "lbe-inf",
+    "relationship_type": "prerequisite_of",
+    "description": "Penguasaan parts of speech dan morfologi prefiks-sufiks menjadi prasyarat menebak makna kosakata kontekstual di LBE.",
+    "evidence_status": "verified"
+  },
+  {
+    "id": "edge-029",
+    "source_id": "fnd-ing-grm",
+    "target_id": "lbe-ret",
+    "relationship_type": "prerequisite_of",
+    "description": "Pemahaman struktur kalimat kompleks dan klausa bahasa Inggris menjadi prasyarat pengenalan parafrasa literal di LBE.",
+    "evidence_status": "verified"
+  },
+  {
+    "id": "edge-030",
+    "source_id": "fnd-lit-str",
+    "target_id": "lbi-eva",
+    "relationship_type": "prerequisite_of",
+    "description": "Kemampuan membedakan fakta dan opini serta menarik inferensi mendasari evaluasi kualitas argumen pada LBI.",
+    "evidence_status": "verified"
+  },
+  {
+    "id": "edge-031",
+    "source_id": "fnd-lit-str",
+    "target_id": "lbe-eva",
+    "relationship_type": "prerequisite_of",
+    "description": "Strategi analisis argumen dan struktur teks mendasari evaluasi sudut pandang dan perbandingan dua bacaan pada LBE.",
+    "evidence_status": "verified"
+  },
+  {
+    "id": "edge-032",
+    "source_id": "fnd-lit-str",
+    "target_id": "pu-kua-dat",
+    "relationship_type": "applied_in",
+    "description": "Keterampilan dasar membaca sumbu dan satuan grafik diterapkan pada interpretasi data kuantitatif di PU, PK, LBI, dan PM.",
+    "evidence_status": "verified"
+  }
+]

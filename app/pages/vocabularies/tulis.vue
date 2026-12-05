@@ -110,6 +110,15 @@ async function save(payload) {
       })
     }
     pendingSaveRequest.value = null
+    if (saved?.duplicate && saved.vocabulary_id) {
+      pushToast({
+        type: 'info',
+        title: `${saved.word || payload.word} sudah ada di dalam daftar kosakata.`,
+        actionLabel: 'Cek',
+        onAction: () => navigateTo(`/vocabularies?detail=${encodeURIComponent(saved.vocabulary_id)}`),
+      })
+      return
+    }
     vocabularyRevision.value++
     form.value.resetDirty()
     if (saved?.enrichment_status === 'failed') {

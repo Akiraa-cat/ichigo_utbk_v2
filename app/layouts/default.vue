@@ -10,10 +10,10 @@ const isVocabularyRoute = computed(() => currentRoute.path.startsWith('/vocabula
 
 <template>
   <div class="min-h-screen bg-paper text-ink flex flex-col">
-    <HeaderBar v-if="!currentRoute.path.startsWith('/memori') && !isVocabularyRoute" />
+    <HeaderBar />
     <main
-      class="flex-1 w-full max-w-6xl mx-auto px-4 md:px-6 pb-24 md:pb-12"
-      :class="currentRoute.path.startsWith('/memori') || isVocabularyRoute ? 'pt-5' : 'pt-20'"
+      class="flex-1 w-full max-w-6xl mx-auto px-4 md:px-6 pt-20"
+      :class="currentRoute.path.startsWith('/kata-baku') || currentRoute.path === '/data' ? 'pb-4' : 'pb-24 md:pb-12'"
     >
       <template v-if="!isVocabularyRoute">
         <div v-show="isLoadingSkeleton">

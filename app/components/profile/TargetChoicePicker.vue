@@ -211,15 +211,20 @@ function clearSelection() {
 
 <template>
   <fieldset class="flex flex-col gap-3">
-    <legend class="text-sm font-bold text-ink">{{ title }}</legend>
+    <legend class="text-sm font-bold text-ink">
+      {{ title }}<span v-if="!optional" class="align-super text-[0.65em] leading-none text-primary" aria-label="wajib">&nbsp;*</span>
+    </legend>
     <label class="relative flex flex-col gap-1.5 text-xs font-bold uppercase text-ink">
-      Perguruan tinggi
+      <span>
+        Perguruan tinggi<span v-if="!optional" class="align-super text-[0.65em] leading-none text-primary" aria-hidden="true">&nbsp;*</span>
+      </span>
       <span class="relative">
         <Search class="absolute left-3 top-3 w-4 h-4 text-ink-muted pointer-events-none" />
         <input
           :id="`${id}-institution`"
           :value="institutionQuery"
           type="search"
+          :aria-required="!optional"
           autocomplete="off"
           role="combobox"
           aria-autocomplete="list"
@@ -267,13 +272,16 @@ function clearSelection() {
     </label>
 
     <label class="relative flex flex-col gap-1.5 text-xs font-bold uppercase text-ink">
-      Program studi
+      <span>
+        Program studi<span v-if="!optional" class="align-super text-[0.65em] leading-none text-primary" aria-hidden="true">&nbsp;*</span>
+      </span>
       <span class="relative">
         <Search class="absolute left-3 top-3 w-4 h-4 text-ink-muted pointer-events-none" />
         <input
           :id="`${id}-program`"
           :value="programQuery"
           type="search"
+          :aria-required="!optional"
           autocomplete="off"
           role="combobox"
           aria-autocomplete="list"

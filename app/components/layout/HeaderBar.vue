@@ -1,11 +1,13 @@
 <script setup>
 import { onMounted, ref } from 'vue'
+import { useRoute } from '#imports'
 import { User, Volume2, VolumeX } from '@lucide/vue'
 import { ICHIGO_LOGO_URL } from '~/utils/subtests.js'
 import { useApp } from '~/composables/useApp'
 import { useBackgroundMusic } from '~/composables/useBackgroundMusic.js'
 
 const { route, activeTab, navigateTab, openSettings, pushToast } = useApp()
+const currentRoute = useRoute()
 const { isPlaying, toggleMusic } = useBackgroundMusic()
 const imgError = ref(false)
 
@@ -18,6 +20,7 @@ const tabLabels = {
   nilai: 'Nilai',
   agenda: 'Agenda',
   jadwal: 'Jadwal',
+  materi: 'Materi',
   data: 'Data Management',
 }
 const navItems = [
@@ -25,7 +28,7 @@ const navItems = [
   { id: 'nilai', label: 'Nilai' },
   { id: 'agenda', label: 'Agenda' },
   { id: 'jadwal', label: 'Jadwal' },
-  { id: 'data', label: 'Data' },
+  { id: 'materi', label: 'Materi' },
 ]
 
 async function handleMusicToggle() {
@@ -40,7 +43,7 @@ async function handleMusicToggle() {
 
 <template>
   <header class="fixed top-0 left-0 right-0 z-40 pt-safe bg-surface/95 backdrop-blur-xl border-b-2 border-ink shadow-[0_2px_8px_rgba(0,0,0,0.05)]">
-    <div class="max-w-6xl mx-auto h-16 px-4 md:px-6 flex items-center justify-between gap-4 relative overflow-hidden">
+    <div class="max-w-6xl mx-auto h-16 px-4 md:px-6 flex items-center justify-between gap-4 relative">
       <div class="absolute inset-0 manga-dots opacity-10 pointer-events-none" />
 
       <button
@@ -64,7 +67,7 @@ async function handleMusicToggle() {
             ICHIGO UTBK
           </span>
           <span class="text-[10px] text-ink-muted font-bold uppercase tracking-wider mt-0.5">
-            {{ route.type === 'settings' ? 'Pengaturan' : route.type === 'study_form' ? 'Sesi Belajar' : route.type === 'tryout_form' ? 'Input Nilai' : route.type.startsWith('note_') ? 'Memori Kesalahan' : tabLabels[activeTab] }}
+            {{ route.type === 'settings' ? 'Pengaturan' : route.type === 'calculator' ? 'Kalkulator' : route.type === 'kata_baku' ? 'Kata Baku' : route.type === 'vocabulary' || route.type === 'vocabulary_form' ? 'Vocabulary' : route.type.startsWith('note_') || currentRoute.path.startsWith('/memori') ? 'Memori Kesalahan' : route.type === 'study_form' ? 'Sesi Belajar' : route.type === 'tryout_form' ? 'Input Nilai' : tabLabels[activeTab] }}
           </span>
         </div>
         <span class="hidden sm:inline-block text-[10px] px-1.5 py-0.5 bg-manga-red-soft text-manga-red-dark font-bold tracking-wider rounded uppercase border border-primary/20">
@@ -85,6 +88,7 @@ async function handleMusicToggle() {
         >
           {{ item.label }}
         </button>
+        <MoreMenu />
       </nav>
 
       <div class="flex items-center gap-2 relative z-10 shrink-0">

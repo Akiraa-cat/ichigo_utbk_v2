@@ -133,13 +133,13 @@ async function finishSetup() {
           <TargetChoicePicker
             id="onboarding-choice-1"
             v-model="choice1"
-            title="Pilihan pertama (wajib)"
+            title="Pilihan pertama"
           />
           <div class="border-t border-ink/15 pt-4">
             <TargetChoicePicker
               id="onboarding-choice-2"
               v-model="choice2"
-              title="Pilihan kedua (opsional)"
+              title="Pilihan kedua"
               optional
             />
           </div>

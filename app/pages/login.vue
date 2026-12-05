@@ -25,8 +25,15 @@ async function submit() {
     if (!activeSession?.user) throw new Error('Session was not established after login.')
     if (activeSession.user.mustChangePassword) return navigateTo('/change-password')
     await navigateTo(activeSession.user.onboardingCompleted ? '/' : '/onboarding')
-  } catch {
-    errorMessage.value = 'Username/email atau password tidak valid.'
+  } catch (error) {
+    const status = error?.statusCode ?? error?.response?.status
+    if (status === 400 || status === 401) {
+      errorMessage.value = 'Username/email atau password tidak valid.'
+    } else if (status === 429) {
+      errorMessage.value = 'Terlalu banyak percobaan masuk. Coba lagi beberapa saat.'
+    } else {
+      errorMessage.value = 'Terjadi gangguan saat menghubungi server. Coba lagi beberapa saat.'
+    }
   } finally {
     loading.value = false
   }

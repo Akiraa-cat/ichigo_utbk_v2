@@ -1,4 +1,7 @@
 import { createError, defineEventHandler, readBody } from 'h3'
+import { and, eq } from 'drizzle-orm'
+import { getDatabase } from '../db'
+import { vocabularies } from '../db/schema'
 import { executeAppAction } from '../services/app-data'
 import { enrichVocabularyById } from '../services/vocabulary-enrichment'
 import { normalizePartOfSpeech } from '../utils/vocabulary'
@@ -51,11 +54,34 @@ export default defineEventHandler(async (event) => {
   const session = await requireAuthSession(event)
   const payload = await readBody(event)
   const data = validateVocabulary(payload)
+  const wordKey = data.word.normalize('NFC').toLowerCase()
+  const [existing] = await getDatabase().select({
+    vocabulary_id: vocabularies.vocabularyId,
+    word: vocabularies.word,
+  }).from(vocabularies).where(and(
+    eq(vocabularies.language, data.language),
+    eq(vocabularies.wordKey, wordKey),
+  )).limit(1)
+  if (existing) return { duplicate: true, ...existing }
+
   const saved = await executeAppAction('saveVocabulary', {
     vocabulary_id: '',
     data,
     request_id: payload.request_id,
-  }, session.user.id)
+  }, session.user.id).catch(async (error) => {
+    if (error?.message !== 'Duplicate vocabulary' && error?.statusMessage !== 'Duplicate vocabulary') throw error
+    const [duplicate] = await getDatabase().select({
+      vocabulary_id: vocabularies.vocabularyId,
+      word: vocabularies.word,
+    }).from(vocabularies).where(and(
+      eq(vocabularies.language, data.language),
+      eq(vocabularies.wordKey, wordKey),
+    )).limit(1)
+    if (!duplicate) throw error
+    return { duplicate: true, ...duplicate }
+  })
+
+  if (saved?.duplicate) return saved
 
   if (
     saved &&
