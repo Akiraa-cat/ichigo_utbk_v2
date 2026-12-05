@@ -1,10 +1,14 @@
 <script setup lang="ts">
-import { ArrowLeft } from '@lucide/vue'
+import { ArrowLeft, ChevronsDownUp, ChevronsUpDown, RotateCw, Smartphone, Sparkles } from '@lucide/vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, type CSSProperties } from 'vue'
 import {
+  getKnowledgeGraphChildren,
+  KNOWLEDGE_GRAPH_EDGES,
   KNOWLEDGE_GRAPH_NODES,
+  type KnowledgeGraphEdge,
   type KnowledgeGraphNode,
 } from '~/data/knowledgeGraph'
+import { useAuthSession } from '~/composables/useAuthSession'
 
 definePageMeta({ layout: false })
 
@@ -17,6 +21,7 @@ useHead({
 })
 
 interface PositionedNode extends KnowledgeGraphNode {
+  childIds: string[]
   x: number
   y: number
   tx: number
@@ -47,6 +52,12 @@ interface DragState {
   vy: number
   moved: number
   target: EventTarget | null
+  categoryId: string | null
+  groupStart: Array<{ id: string; x: number; y: number }>
+  categoryDragReady: boolean
+  categoryDragStarted: boolean
+  suppressTap: boolean
+  longPressTimer: number | null
 }
 
 const categoryFills = [
@@ -61,80 +72,84 @@ const categoryFills = [
 ]
 const categoryRadii = ['18px', '28px', '10px', '22px']
 const categoryNumerals = '一二三四五六七八'
+const masteryStatusLabels: Record<string, string> = {
+  unlearned: 'Belum Diverifikasi',
+  learning: 'Belum Diverifikasi',
+  reinforcement: 'Perlu Penguatan',
+  mastered: 'Terverifikasi',
+}
 
 const stage = ref<HTMLElement | null>(null)
 const panelElement = ref<HTMLElement | null>(null)
+const route = useRoute()
 const viewportSize = ref({ width: 0, height: 0 })
 const view = ref<Viewport>({ x: 0, y: 0, k: 1 })
 const hintVisible = ref(true)
 const reduceMotion = ref(false)
 const selectedId = ref<string | null>(null)
+const landscapeLayout = ref(false)
+const draggingCategoryId = ref<string | null>(null)
+const dragReadyCategoryId = ref<string | null>(null)
+const layoutSaveError = ref(false)
+const savedCategoryPositions = new Set<string>()
 const relatedIds = ref(new Set<string>())
 const ancestorIds = ref(new Set<string>())
+const nodeMastery = ref<Record<string, string>>({})
+const masteryLoadError = ref('')
+const { session } = useAuthSession()
 const nodes = reactive<PositionedNode[]>(KNOWLEDGE_GRAPH_NODES.map(node => ({
   ...node,
+  childIds: getKnowledgeGraphChildren(node.id).map(child => child.id),
   x: 0,
   y: 0,
   tx: 0,
   ty: 0,
   s: 0,
   ts: 0,
-  expanded: node.id === 'ichigo',
+  expanded: node.node_type === 'root',
   placed: false,
   width: 0,
   height: 0,
 })))
 const nodeById = new Map(nodes.map(node => [node.id, node]))
-const root = nodeById.get('ichigo')!
+const root = nodes.find(node => node.node_type === 'root')!
 const primaryNodes = root.childIds
   .map(id => nodeById.get(id))
   .filter((node): node is PositionedNode => Boolean(node))
 const selectedNode = computed(() => selectedId.value
   ? nodeById.get(selectedId.value) || null
   : null)
-const categoryNode = computed(() => {
-  const node = selectedNode.value
-  if (!node) return null
-  return node.categoryId ? nodeById.get(node.categoryId) || null : null
-})
 const panelCategory = computed(() => {
   const node = selectedNode.value
   if (!node) return ''
-  if (node.level === 0) return 'Pusat'
-  if (node.level === 1) return 'Kategori utama'
-  return categoryNode.value?.name || 'UTBK'
+  return node.node_type === 'root' ? 'Pusat' : node.category
 })
-const panelDescription = computed(() => {
+const panelRelations = computed(() => {
   const node = selectedNode.value
-  if (!node) return ''
-  if (node.description) return node.description
-  const parent = node.parentId ? nodeById.get(node.parentId) : null
-  const prefix = parent ? `Bagian dari ${parent.name}. ` : ''
-  return `${prefix}${node.childIds.length ? `Terdiri dari ${node.childIds.length} subtopik.` : 'Konsep spesifik.'}`
-})
-const panelRelatedNodes = computed(() => {
-  const node = selectedNode.value
-  if (!node) return []
-  return node.relatedIds
-    .map(id => nodeById.get(id))
-    .filter((related): related is PositionedNode => Boolean(related))
-})
-const hierarchyEdges = nodes.filter(node => node.parentId)
-const crossEdges = (() => {
-  const pairs = new Set<string>()
-  const edges: Array<{ source: PositionedNode; target: PositionedNode }> = []
-  for (const node of nodes) {
-    for (const relatedId of node.relatedIds) {
-      const key = [node.id, relatedId].sort().join(':')
-      if (pairs.has(key)) continue
-      const target = nodeById.get(relatedId)
-      if (!target) continue
-      pairs.add(key)
-      edges.push({ source: node, target })
-    }
+  if (!node) return { prerequisites: [], prerequisiteFor: [], appliedIn: [], appliedFrom: [], related: [] }
+  const incoming = KNOWLEDGE_GRAPH_EDGES.filter(edge => edge.target_id === node.id)
+  const outgoing = KNOWLEDGE_GRAPH_EDGES.filter(edge => edge.source_id === node.id)
+  const relatedEdges = [...incoming, ...outgoing]
+    .filter(edge => edge.relationship_type === 'related_to')
+  return {
+    prerequisites: incoming.filter(edge => edge.relationship_type === 'prerequisite_of'),
+    prerequisiteFor: outgoing.filter(edge => edge.relationship_type === 'prerequisite_of'),
+    appliedIn: outgoing.filter(edge => edge.relationship_type === 'applied_in'),
+    appliedFrom: incoming.filter(edge => edge.relationship_type === 'applied_in'),
+    related: [...new Map(relatedEdges.map(edge => {
+      const relatedId = edge.source_id === node.id ? edge.target_id : edge.source_id
+      return [relatedId, edge]
+    })).values()],
   }
-  return edges
-})()
+})
+const hierarchyEdges = nodes.filter(node => node.parent_id)
+const crossEdges = KNOWLEDGE_GRAPH_EDGES
+  .filter(edge => edge.relationship_type !== 'contains')
+  .map(edge => ({
+    ...edge,
+    source: nodeById.get(edge.source_id)!,
+    target: nodeById.get(edge.target_id)!,
+  }))
 
 const worldStyle = computed(() => ({
   transform: `translate(${view.value.x}px,${view.value.y}px) scale(${view.value.k})`,
@@ -154,13 +169,14 @@ let height = 0
 let viewAnimation = 0
 let renderFrame = 0
 let running = false
+let graphInitialized = false
 let drag: DragState | null = null
 let pinch: { distance: number; scale: number } | null = null
 const pointers = new Map<number, PointerPosition>()
 
 function isVisible(node: PositionedNode): boolean {
-  if (!node.parentId) return true
-  const parent = nodeById.get(node.parentId)
+  if (!node.parent_id) return true
+  const parent = nodeById.get(node.parent_id)
   return Boolean(parent?.expanded && isVisible(parent))
 }
 
@@ -176,7 +192,7 @@ function nodeStyle(node: PositionedNode): CSSProperties {
     pointerEvents: node.ts ? 'auto' : 'none',
     opacity: node.s * dimmed,
   }
-  if (node.level === 1) {
+  if (node.node_type === 'category') {
     const index = primaryNodes.findIndex(category => category.id === node.id)
     const fill = categoryFills[index] || ['#fff', '#111']
     style.background = fill[0]
@@ -189,10 +205,15 @@ function nodeStyle(node: PositionedNode): CSSProperties {
 function nodeClasses(node: PositionedNode) {
   return [
     'node',
-    `l${Math.min(node.level, 3)}`,
+    `l${Math.min(node.level - 1, 3)}`,
+    `node-type-${node.node_type}`,
+    `node-scope-${node.exam_scope}`,
     {
-      hk: node.level > 0 && node.childIds.length > 0,
+      hk: node.node_type !== 'root' && node.childIds.length > 0,
       sel: selectedId.value === node.id,
+      'is-dragging': draggingCategoryId.value === node.id,
+      'is-drag-ready': dragReadyCategoryId.value === node.id,
+      mastered: node.node_type === 'concept' && nodeMastery.value[node.id] === 'mastered',
     },
   ]
 }
@@ -204,7 +225,7 @@ function edgePath(source: PositionedNode, target: PositionedNode, curve: number)
 }
 
 function hierarchyEdgeStyle(node: PositionedNode) {
-  const parent = node.parentId ? nodeById.get(node.parentId) : null
+  const parent = node.parent_id ? nodeById.get(node.parent_id) : null
   if (!parent) return { opacity: 0 }
   const opacity = Math.min(node.s, parent.s)
   const active = selectedId.value && (
@@ -223,6 +244,38 @@ function crossEdgeStyle(source: PositionedNode, target: PositionedNode) {
   return {
     opacity: opacity < 0.02 ? 0 : opacity * (selectedId.value && !active ? 0.2 : 0.95),
   }
+}
+
+function relationshipLabel(type: KnowledgeGraphEdge['relationship_type']) {
+  switch (type) {
+    case 'prerequisite_of': return 'Prasyarat'
+    case 'applied_in': return 'Diterapkan pada'
+    case 'related_to': return 'Terkait'
+    case 'contains': return 'Mencakup'
+  }
+}
+
+function relationTargetId(edge: KnowledgeGraphEdge, direction: 'incoming' | 'outgoing') {
+  return direction === 'outgoing' ? edge.target_id : edge.source_id
+}
+
+function relationEdgeDescription(edge: KnowledgeGraphEdge) {
+  return edge.description || relationshipLabel(edge.relationship_type)
+}
+
+function scopeLabel(scope: KnowledgeGraphNode['exam_scope']) {
+  return `[${scope.toUpperCase()}]`
+}
+
+function scopeShortLabel(scope: KnowledgeGraphNode['exam_scope']) {
+  return scope === 'official' ? 'OFF'
+    : scope === 'observed' ? 'OBS'
+      : scope === 'foundational' ? 'FND'
+        : 'ENR'
+}
+
+function isExternalSource(source: string) {
+  return /^https?:\/\//i.test(source)
 }
 
 function getNodeSize(node: PositionedNode) {
@@ -278,8 +331,8 @@ function place(node: PositionedNode) {
     .filter((child): child is PositionedNode => Boolean(child) && !child!.placed)
   if (!fresh.length) return fresh
 
-  const parent = node.parentId ? nodeById.get(node.parentId) : null
-  const baseAngle = node.level === 1
+  const parent = node.parent_id ? nodeById.get(node.parent_id) : null
+  const baseAngle = parent?.node_type === 'category'
     ? Math.atan2(node.ty, node.tx)
     : parent
       ? Math.atan2(node.ty - parent.ty, node.tx - parent.tx)
@@ -295,7 +348,7 @@ function place(node: PositionedNode) {
       : baseAngle
     const distance = nodeExtent(node, angle)
       + nodeExtent(child, angle)
-      + (node.level === 1 ? 95 : 72)
+      + (parent?.node_type === 'category' ? 95 : 72)
     child.x = node.x
     child.y = node.y
     child.tx = node.tx + Math.cos(angle) * distance
@@ -325,37 +378,71 @@ function toggle(node: PositionedNode) {
   else expand(node)
 }
 
+function expandAll() {
+  const fresh: PositionedNode[] = []
+  const expandBranch = (node: PositionedNode) => {
+    fresh.push(...place(node))
+    for (const childId of node.childIds) {
+      const child = nodeById.get(childId)
+      if (child) expandBranch(child)
+    }
+  }
+  expandBranch(root)
+  syncVisibility()
+  relax(fresh)
+  kick()
+}
+
+function collapseAll() {
+  for (const node of nodes) node.expanded = node === root
+  syncVisibility()
+  deselect()
+  backToCenter()
+  kick()
+}
+
 function syncHighlights(node: PositionedNode) {
   const ancestors = new Set<string>()
-  let parentId = node.parentId
+  let parentId = node.parent_id
   while (parentId) {
     ancestors.add(parentId)
-    parentId = nodeById.get(parentId)?.parentId || null
+    parentId = nodeById.get(parentId)?.parent_id || null
   }
   ancestorIds.value = ancestors
   const related = new Set<string>([node.id, ...ancestors, ...node.childIds])
-  node.relatedIds.forEach(id => related.add(id))
+  for (const edge of KNOWLEDGE_GRAPH_EDGES) {
+    if (edge.relationship_type === 'contains') continue
+    if (edge.source_id === node.id) related.add(edge.target_id)
+    if (edge.target_id === node.id) related.add(edge.source_id)
+  }
   relatedIds.value = related
-}
-
-function partners(node: PositionedNode) {
-  return node.relatedIds
-    .map(id => nodeById.get(id))
-    .filter((related): related is PositionedNode => Boolean(related))
 }
 
 async function focus(node: PositionedNode) {
   await nextTick()
   const scale = Math.max(view.value.k, 0.8)
-  const panelHeight = width < 768 && selectedId.value
-    ? panelElement.value?.offsetHeight || 0
-    : 0
-  const centerY = (height - panelHeight) / 2 + (width < 768 ? 30 : 0)
+  const center = getGraphViewportCenter()
   animateView({
     k: scale,
-    x: width / 2 - node.tx * scale,
-    y: centerY - node.ty * scale,
+    x: center.x - node.tx * scale,
+    y: center.y - node.ty * scale,
   })
+}
+
+function getGraphViewportCenter() {
+  if (width < 768 && selectedId.value && panelElement.value) {
+    if (height >= width) {
+      return {
+        x: width / 2,
+        y: (height - panelElement.value.offsetHeight) / 2 + 24,
+      }
+    }
+    return {
+      x: (width - panelElement.value.offsetWidth) / 2,
+      y: height / 2,
+    }
+  }
+  return { x: width / 2, y: height / 2 }
 }
 
 function select(node: PositionedNode, shouldFocus = true) {
@@ -374,12 +461,12 @@ function deselect() {
 
 async function reveal(node: PositionedNode) {
   const chain: PositionedNode[] = []
-  let parentId = node.parentId
+  let parentId = node.parent_id
   while (parentId) {
     const parent = nodeById.get(parentId)
     if (!parent) break
     chain.unshift(parent)
-    parentId = parent.parentId
+    parentId = parent.parent_id
   }
   chain.forEach(parent => {
     if (!parent.expanded) expand(parent)
@@ -389,12 +476,12 @@ async function reveal(node: PositionedNode) {
 }
 
 function tap(node: PositionedNode, onBadge: boolean) {
-  if (onBadge && node.childIds.length && node.level > 0) {
+  if (onBadge && node.childIds.length && node.node_type !== 'root') {
     toggle(node)
     select(node, false)
     return
   }
-  if (node.childIds.length && !node.expanded && node.level > 0) expand(node)
+  if (node.childIds.length && !node.expanded && node.node_type !== 'root') expand(node)
   select(node)
 }
 
@@ -416,17 +503,21 @@ function getOverviewView(): Viewport {
     maxX = Math.max(maxX, Math.abs(node.tx) + node.width / 2 + 12)
     maxY = Math.max(maxY, Math.abs(node.ty) + node.height / 2 + 12)
   }
-  const scale = Math.max(0.62, Math.min(
-    (width - 16) / (2 * maxX),
-    (height - 190) / (2 * maxY),
+  const mobilePortraitSheet = width < 768 && height >= width && selectedId.value
+  const mobileLandscapePanel = width < 768 && width > height && selectedId.value
+  const panelHeight = mobilePortraitSheet ? panelElement.value?.offsetHeight || 0 : 0
+  const panelWidth = mobileLandscapePanel ? panelElement.value?.offsetWidth || 0 : 0
+  const availableWidth = Math.max(120, width - panelWidth - 24)
+  const availableHeight = Math.max(120, height - panelHeight - (mobilePortraitSheet ? 36 : 190))
+  const scale = Math.max(landscapeLayout.value ? 0.25 : 0.62, Math.min(
+    availableWidth / (2 * maxX),
+    availableHeight / (2 * maxY),
   ) * 0.98)
-  const panelHeight = width < 768 && selectedId.value
-    ? panelElement.value?.offsetHeight || 0
-    : 0
+  const center = getGraphViewportCenter()
   return {
     k: Math.min(scale, 1),
-    x: width / 2,
-    y: (height - panelHeight) / 2 + (width < 768 ? 24 : 0),
+    x: center.x,
+    y: center.y,
   }
 }
 
@@ -470,15 +561,73 @@ function zoomAt(x: number, y: number, factor: number) {
 }
 
 function zoomBy(factor: number) {
+  const scale = clampScale(view.value.k * factor)
+  const appliedFactor = scale / view.value.k
   animateView({
-    k: clampScale(view.value.k * factor),
-    x: width / 2 - (width / 2 - view.value.x) * factor,
-    y: height / 2 - (height / 2 - view.value.y) * factor,
+    k: scale,
+    x: width / 2 - (width / 2 - view.value.x) * appliedFactor,
+    y: height / 2 - (height / 2 - view.value.y) * appliedFactor,
   }, 250)
 }
 
 function distance(a: PointerPosition, b: PointerPosition) {
   return Math.hypot(a.x - b.x, a.y - b.y)
+}
+
+function getCategoryGroup(category: PositionedNode): PositionedNode[] {
+  const result = [category]
+  for (let index = 0; index < result.length; index++) {
+    const node = result[index]
+    if (!node) continue
+    for (const childId of node.childIds) {
+      const child = nodeById.get(childId)
+      if (child) result.push(child)
+    }
+  }
+  return result
+}
+
+function clearLongPressTimer() {
+  if (drag?.longPressTimer !== null && drag?.longPressTimer !== undefined) {
+    window.clearTimeout(drag.longPressTimer)
+    drag.longPressTimer = null
+  }
+}
+
+function loadSavedCategoryPositions() {
+  const userId = session.value?.user.id
+  if (!userId) return
+  try {
+    const suffix = landscapeLayout.value ? ':landscape' : ''
+    const raw = localStorage.getItem(`ichigo-knowledge-graph-layout:${userId}${suffix}`)
+    if (!raw) return
+    const saved: unknown = JSON.parse(raw)
+    if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return
+    for (const category of primaryNodes) {
+      const position = (saved as Record<string, unknown>)[category.id]
+      if (!position || typeof position !== 'object') continue
+      const { x, y } = position as { x?: unknown; y?: unknown }
+      if (typeof x !== 'number' || !Number.isFinite(x) || typeof y !== 'number' || !Number.isFinite(y)) continue
+      category.tx = x
+      category.ty = y
+      savedCategoryPositions.add(category.id)
+    }
+  } catch {
+    layoutSaveError.value = true
+  }
+}
+
+function saveCategoryPositions() {
+  const userId = session.value?.user.id
+  if (!userId) return
+  try {
+    const positions = Object.fromEntries(primaryNodes.map(node => [node.id, { x: node.tx, y: node.ty }]))
+    const suffix = landscapeLayout.value ? ':landscape' : ''
+    localStorage.setItem(`ichigo-knowledge-graph-layout:${userId}${suffix}`, JSON.stringify(positions))
+    layoutSaveError.value = false
+  } catch {
+    layoutSaveError.value = true
+  }
 }
 
 function onPointerDown(event: PointerEvent) {
@@ -487,17 +636,44 @@ function onPointerDown(event: PointerEvent) {
   stage.value?.setPointerCapture(event.pointerId)
   pointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
   if (pointers.size === 1) {
+    const target = event.target
+    const element = target instanceof Element ? target.closest<HTMLElement>('.node') : null
+    const targetNode = element ? nodeById.get(element.dataset.nodeId || '') : undefined
+    const category = targetNode?.node_type === 'category' ? targetNode : null
     drag = {
       sx: event.clientX,
       sy: event.clientY,
       vx: view.value.x,
       vy: view.value.y,
       moved: 0,
-      target: event.target,
+      target,
+      categoryId: category?.id || null,
+      groupStart: category
+        ? getCategoryGroup(category).map(node => ({ id: node.id, x: node.tx, y: node.ty }))
+        : [],
+      categoryDragReady: Boolean(category && event.pointerType === 'mouse'),
+      categoryDragStarted: false,
+      suppressTap: false,
+      longPressTimer: null,
+    }
+    if (category && event.pointerType !== 'mouse') {
+      const activeDrag = drag
+      activeDrag.longPressTimer = window.setTimeout(() => {
+        if (drag !== activeDrag || pointers.size !== 1) return
+        activeDrag.categoryDragReady = true
+        activeDrag.suppressTap = true
+        dragReadyCategoryId.value = category.id
+      }, 450)
     }
   }
   else if (pointers.size === 2) {
-    if (drag) drag.moved = 99
+    clearLongPressTimer()
+    dragReadyCategoryId.value = null
+    if (drag) {
+      drag.moved = 99
+      drag.categoryId = null
+      drag.categoryDragReady = false
+    }
     const [first, second] = [...pointers.values()]
     if (first && second) pinch = { distance: distance(first, second), scale: view.value.k }
   }
@@ -507,6 +683,7 @@ function onPointerMove(event: PointerEvent) {
   if (!pointers.has(event.pointerId)) return
   pointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
   if (pointers.size === 2 && pinch) {
+    clearLongPressTimer()
     const [first, second] = [...pointers.values()]
     if (!first || !second) return
     const nextScale = clampScale(pinch.scale * distance(first, second) / pinch.distance)
@@ -517,10 +694,36 @@ function onPointerMove(event: PointerEvent) {
     const deltaY = event.clientY - drag.sy
     drag.moved = Math.max(drag.moved, Math.hypot(deltaX, deltaY))
     if (drag.moved > 6) {
-      view.value = {
-        ...view.value,
-        x: drag.vx + deltaX,
-        y: drag.vy + deltaY,
+      if (drag.categoryId && !drag.categoryDragReady) {
+        clearLongPressTimer()
+        drag.categoryId = null
+        dragReadyCategoryId.value = null
+      }
+      if (drag.categoryId && drag.categoryDragReady) {
+        const category = nodeById.get(drag.categoryId)
+        if (category) {
+          drag.categoryDragStarted = true
+          drag.suppressTap = true
+          draggingCategoryId.value = category.id
+          dragReadyCategoryId.value = null
+          const worldDx = deltaX / view.value.k
+          const worldDy = deltaY / view.value.k
+          for (const start of drag.groupStart) {
+            const node = nodeById.get(start.id)
+            if (!node) continue
+            node.tx = start.x + worldDx
+            node.ty = start.y + worldDy
+            node.x = node.tx
+            node.y = node.ty
+          }
+          kick()
+        }
+      } else {
+        view.value = {
+          ...view.value,
+          x: drag.vx + deltaX,
+          y: drag.vy + deltaY,
+        }
       }
     }
   }
@@ -528,7 +731,8 @@ function onPointerMove(event: PointerEvent) {
 
 function onPointerUp(event: PointerEvent) {
   if (!pointers.has(event.pointerId)) return
-  if (event.type === 'pointerup' && pointers.size === 1 && drag && drag.moved <= 6) {
+  clearLongPressTimer()
+  if (event.type === 'pointerup' && pointers.size === 1 && drag && drag.moved <= 6 && !drag.suppressTap) {
     const target = drag.target
     const element = target instanceof Element ? target.closest<HTMLElement>('.node') : null
     if (element) {
@@ -537,9 +741,15 @@ function onPointerUp(event: PointerEvent) {
     }
     else if (selectedNode.value) deselect()
   }
+  const completedCategoryDrag = pointers.size === 1 && Boolean(drag?.categoryDragStarted)
   pointers.delete(event.pointerId)
   if (pointers.size < 2) pinch = null
-  if (!pointers.size) drag = null
+  if (!pointers.size) {
+    if (completedCategoryDrag) saveCategoryPositions()
+    draggingCategoryId.value = null
+    dragReadyCategoryId.value = null
+    drag = null
+  }
   else if (pointers.size === 1) {
     const remaining = [...pointers.values()][0]
     if (!remaining) return
@@ -550,6 +760,12 @@ function onPointerUp(event: PointerEvent) {
       vy: view.value.y,
       moved: 99,
       target: stage.value,
+      categoryId: null,
+      groupStart: [],
+      categoryDragReady: false,
+      categoryDragStarted: false,
+      suppressTap: true,
+      longPressTimer: null,
     }
   }
 }
@@ -573,6 +789,18 @@ function onNodeKeydown(event: KeyboardEvent, node: PositionedNode) {
 
 function onPanelKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape' && selectedNode.value) deselect()
+}
+
+async function loadCheckpointProgress() {
+  masteryLoadError.value = ''
+  try {
+    const progress = await $fetch<Array<{ nodeId: string | null; masteryStatus: string }>>('/api/checkpoints/progress')
+    nodeMastery.value = Object.fromEntries(progress
+      .filter(item => item.nodeId)
+      .map(item => [item.nodeId!, item.masteryStatus]))
+  } catch {
+    masteryLoadError.value = 'Status penguasaan konsep belum dapat dimuat.'
+  }
 }
 
 function animateNodes() {
@@ -610,17 +838,31 @@ function initializeGraph() {
     node.height = element?.offsetHeight || 48
   }
 
-  const portrait = width < height
+  const portrait = !landscapeLayout.value && width < height
   const radius = [300, 340, 310, 350, 305, 345, 315, 335]
   const offset = [-8, 6, -5, 9, -7, 5, -9, 7]
   root.placed = true
   primaryNodes.forEach((node, index) => {
-    const angle = (-90 + index * 45 + offset[index]!) * Math.PI / 180
-    node.tx = Math.cos(angle) * radius[index]! * (portrait ? 0.62 : 1.15)
-    node.ty = Math.sin(angle) * radius[index]! * (portrait ? 1.22 : 0.92)
+    const angle = (-90 + index * 45 + (offset[index] || 0)) * Math.PI / 180
+    if (!savedCategoryPositions.has(node.id)) {
+      node.tx = Math.cos(angle) * radius[index]! * (portrait ? 0.62 : 1.15)
+      node.ty = Math.sin(angle) * radius[index]! * (portrait ? 1.22 : 0.92)
+    }
     node.placed = true
   })
   relax(primaryNodes)
+  const placeExpandedBranches = (node: PositionedNode) => {
+    if (!node.expanded) return
+    const fresh = place(node)
+    relax(fresh)
+    for (const childId of node.childIds) {
+      const child = nodeById.get(childId)
+      if (child?.expanded) placeExpandedBranches(child)
+    }
+  }
+  for (const node of primaryNodes) {
+    if (node.expanded) placeExpandedBranches(node)
+  }
   syncVisibility()
   root.x = root.tx = 0
   root.y = root.ty = 0
@@ -628,10 +870,37 @@ function initializeGraph() {
   kick()
 }
 
+function reinitializeGraphLayout() {
+  for (const node of nodes) {
+    if (node === root) continue
+    node.x = node.y = node.tx = node.ty = 0
+    node.s = node.ts = 0
+    node.placed = false
+  }
+  savedCategoryPositions.clear()
+  loadSavedCategoryPositions()
+  initializeGraph()
+  if (selectedNode.value) void focus(selectedNode.value)
+}
+
+function toggleLandscapeLayout() {
+  landscapeLayout.value = !landscapeLayout.value
+  reinitializeGraphLayout()
+}
+
 function onResize() {
+  const wasPortrait = width < height
   width = window.innerWidth
   height = window.innerHeight
   viewportSize.value = { width, height }
+  if (!graphInitialized) return
+  if (!landscapeLayout.value && wasPortrait !== (width < height)) {
+    reinitializeGraphLayout()
+  } else if (selectedNode.value) {
+    void focus(selectedNode.value)
+  } else {
+    backToCenter()
+  }
 }
 
 onMounted(async () => {
@@ -640,9 +909,15 @@ onMounted(async () => {
   viewportSize.value = { width, height }
   reduceMotion.value = window.matchMedia('(prefers-reduced-motion: reduce)').matches
   await nextTick()
+  loadSavedCategoryPositions()
   initializeGraph()
+  graphInitialized = true
+  const returnNodeId = typeof route.query.nodeId === 'string' ? route.query.nodeId : ''
+  const returnNode = nodeById.get(returnNodeId)
+  if (returnNode) void reveal(returnNode)
   window.addEventListener('resize', onResize)
   window.addEventListener('keydown', onPanelKeydown)
+  void loadCheckpointProgress()
 })
 
 onBeforeUnmount(() => {
@@ -667,22 +942,38 @@ onBeforeUnmount(() => {
   >
     <div class="graph-world" :style="worldStyle">
       <svg class="graph-edges" aria-hidden="true">
+        <defs>
+          <marker id="arrow-prerequisite" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto" markerUnits="strokeWidth">
+            <path d="M0 0L8 4L0 8z" />
+          </marker>
+          <marker id="arrow-applied" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto" markerUnits="strokeWidth">
+            <path d="M0 0L8 4L0 8z" />
+          </marker>
+        </defs>
         <path
           v-for="node in hierarchyEdges"
           :key="`edge-${node.id}`"
-          :d="edgePath(nodeById.get(node.parentId!)!, node, 0.14 * (node.level % 2 ? 1 : -1))"
-          class="edge"
-          :class="{ act: selectedId === node.id || selectedId === node.parentId || ancestorIds.has(node.id) }"
+          :d="edgePath(nodeById.get(node.parent_id!)!, node, 0.14 * (node.level % 2 ? 1 : -1))"
+          class="edge edge-contains"
+          :class="{ act: selectedId === node.id || selectedId === node.parent_id || ancestorIds.has(node.id) }"
           :style="hierarchyEdgeStyle(node)"
-        />
+        >
+          <title>{{ nodeById.get(node.parent_id!)?.name }} mencakup {{ node.name }}</title>
+        </path>
         <path
           v-for="edge in crossEdges"
           :key="`cross-${edge.source.id}-${edge.target.id}`"
           :d="edgePath(edge.source, edge.target, 0.3)"
-          class="edge cross"
-          :class="{ act: selectedId === edge.source.id || selectedId === edge.target.id }"
+          class="edge"
+          :class="[
+            `edge-${edge.relationship_type}`,
+            { act: selectedId === edge.source.id || selectedId === edge.target.id },
+          ]"
           :style="crossEdgeStyle(edge.source, edge.target)"
-        />
+          :marker-end="edge.relationship_type === 'prerequisite_of' ? 'url(#arrow-prerequisite)' : edge.relationship_type === 'applied_in' ? 'url(#arrow-applied)' : undefined"
+        >
+          <title>{{ edge.source.name }} — {{ relationshipLabel(edge.relationship_type) }} → {{ edge.target.name }}. {{ edge.description }}</title>
+        </path>
       </svg>
 
       <div
@@ -690,24 +981,30 @@ onBeforeUnmount(() => {
         :key="node.id"
         :data-node-id="node.id"
         :data-x="node.expanded ? '1' : '0'"
+        :data-scope="node.exam_scope"
         class="node"
         :class="nodeClasses(node)"
         :style="nodeStyle(node)"
         role="button"
         :tabindex="node.ts ? 0 : -1"
-        :aria-label="node.name"
+        :aria-label="`${node.name}, ${scopeLabel(node.exam_scope)}, tingkat ${node.level}${nodeMastery[node.id] === 'mastered' ? ', lulus Concept Checkpoint' : ''}`"
         :aria-expanded="node.childIds.length ? node.expanded : undefined"
         @keydown="onNodeKeydown($event, node)"
       >
-        <template v-if="node.level === 0">
+        <template v-if="node.node_type === 'root'">
           <small>いちご · UTBK</small>
           <b>ICHIGO</b>
+          <small class="node-scope" :title="scopeLabel(node.exam_scope)" :aria-label="scopeLabel(node.exam_scope)">{{ scopeShortLabel(node.exam_scope) }}</small>
         </template>
-        <template v-else-if="node.level === 1">
+        <template v-else-if="node.node_type === 'category'">
           <i class="kj">{{ categoryNumerals[primaryNodes.findIndex(category => category.id === node.id)] }}</i>
           <span>{{ node.name }}</span>
+          <small class="node-scope" :title="scopeLabel(node.exam_scope)" :aria-label="scopeLabel(node.exam_scope)">{{ scopeShortLabel(node.exam_scope) }}</small>
         </template>
-        <span v-else>{{ node.name }}</span>
+        <template v-else>
+          <span>{{ node.name }}</span>
+          <small class="node-scope" :title="scopeLabel(node.exam_scope)" :aria-label="scopeLabel(node.exam_scope)">{{ scopeShortLabel(node.exam_scope) }}</small>
+        </template>
         <span
           v-if="node.childIds.length && node.level > 0"
           class="xb"
@@ -726,6 +1023,7 @@ onBeforeUnmount(() => {
     <p v-if="hintVisible" class="graph-hint">
       Seret · cubit · ketuk node; badge + membuka konsep detail
     </p>
+    <p v-if="layoutSaveError" class="graph-hint graph-save-warning" role="status">Posisi kategori tidak dapat disimpan di perangkat ini.</p>
     <NuxtLink to="/" class="btn red graph-back-link" aria-label="Kembali ke beranda">
       <ArrowLeft class="h-4 w-4" />
       Kembali
@@ -733,6 +1031,38 @@ onBeforeUnmount(() => {
   </div>
 
   <div class="graph-controls">
+    <button
+      type="button"
+      class="btn sq"
+      :class="{ red: landscapeLayout }"
+      :aria-pressed="landscapeLayout"
+      aria-label="Ubah tata letak landscape"
+      title="Ubah tata letak landscape"
+      @click="toggleLandscapeLayout"
+    >
+      <span class="relative grid h-5 w-5 place-items-center" aria-hidden="true">
+        <Smartphone class="h-4 w-4 rotate-90" />
+        <RotateCw class="absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full bg-white" />
+      </span>
+    </button>
+    <button
+      type="button"
+      class="btn sq"
+      aria-label="Buka semua node"
+      title="Buka semua node"
+      @click="expandAll"
+    >
+      <ChevronsUpDown class="h-4 w-4" />
+    </button>
+    <button
+      type="button"
+      class="btn sq"
+      aria-label="Tutup semua node"
+      title="Tutup semua node"
+      @click="collapseAll"
+    >
+      <ChevronsDownUp class="h-4 w-4" />
+    </button>
     <button type="button" class="btn red" aria-label="Back to Center" @click="backToCenter">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true">
         <circle cx="12" cy="12" r="3.5" />
@@ -763,17 +1093,25 @@ onBeforeUnmount(() => {
       <div class="panel-content">
         <div class="panel-heading">
           <div>
-            <p class="panel-eyebrow">LV {{ selectedNode.level + 1 }} · {{ panelCategory }}</p>
+            <p class="panel-eyebrow">LV {{ selectedNode.level }} · {{ panelCategory }}</p>
             <h2 class="panel-title">{{ selectedNode.name }}</h2>
           </div>
           <button type="button" class="btn sq panel-close" aria-label="Tutup panel" @click="deselect">✕</button>
         </div>
-        <p class="panel-description">{{ panelDescription }}</p>
+        <p v-if="selectedNode.description" class="panel-description">{{ selectedNode.description }}</p>
 
-        <div v-if="selectedNode.level > 0" class="panel-status">
-          <span class="chip chip-neutral" aria-label="Status progres belum tersedia">
-            Progres belum terhubung
-          </span>
+        <div class="panel-metadata">
+          <span class="chip chip-neutral">{{ scopeLabel(selectedNode.exam_scope) }}</span>
+          <span class="chip chip-neutral">{{ selectedNode.node_type }}</span>
+          <span v-if="selectedNode.node_type === 'concept'" class="chip chip-neutral">{{ masteryStatusLabels[nodeMastery[selectedNode.id] || 'unlearned'] }}</span>
+        </div>
+        <p v-if="masteryLoadError" class="panel-description" role="status">{{ masteryLoadError }}</p>
+
+        <div v-if="selectedNode.parent_id" class="panel-parent">
+          <span>Bagian dari</span>
+          <button type="button" @click="reveal(nodeById.get(selectedNode.parent_id)!)">
+            {{ nodeById.get(selectedNode.parent_id)?.name }}
+          </button>
         </div>
 
         <template v-if="selectedNode.childIds.length">
@@ -791,23 +1129,98 @@ onBeforeUnmount(() => {
           </div>
         </template>
 
-        <template v-if="panelRelatedNodes.length">
-          <p class="panel-section-label">TERKAIT ⇢</p>
+        <template v-if="panelRelations.prerequisites.length">
+          <p class="panel-section-label">PRA-SYARAT UNTUK NODE INI</p>
           <div class="panel-chip-list">
             <button
-              v-for="related in panelRelatedNodes"
-              :key="related.id"
+              v-for="edge in panelRelations.prerequisites"
+              :key="edge.id"
               type="button"
-              class="chip chip-related"
-              @click="reveal(related)"
+              class="chip chip-prerequisite"
+              :title="relationEdgeDescription(edge)"
+              @click="reveal(nodeById.get(relationTargetId(edge, 'incoming'))!)"
             >
-              {{ related.name }}
+              {{ nodeById.get(relationTargetId(edge, 'incoming'))?.name }}
             </button>
           </div>
         </template>
 
+        <template v-if="panelRelations.prerequisiteFor.length">
+          <p class="panel-section-label">MENJADI PRA-SYARAT BAGI</p>
+          <div class="panel-chip-list">
+            <button
+              v-for="edge in panelRelations.prerequisiteFor"
+              :key="edge.id"
+              type="button"
+              class="chip chip-prerequisite"
+              :title="relationEdgeDescription(edge)"
+              @click="reveal(nodeById.get(relationTargetId(edge, 'outgoing'))!)"
+            >
+              {{ nodeById.get(relationTargetId(edge, 'outgoing'))?.name }}
+            </button>
+          </div>
+        </template>
+
+        <template v-if="panelRelations.appliedIn.length">
+          <p class="panel-section-label">DITERAPKAN PADA</p>
+          <div class="panel-chip-list">
+            <button
+              v-for="edge in panelRelations.appliedIn"
+              :key="edge.id"
+              type="button"
+              class="chip chip-applied"
+              :title="relationEdgeDescription(edge)"
+              @click="reveal(nodeById.get(relationTargetId(edge, 'outgoing'))!)"
+            >
+              {{ nodeById.get(relationTargetId(edge, 'outgoing'))?.name }}
+            </button>
+          </div>
+        </template>
+
+        <template v-if="panelRelations.appliedFrom.length">
+          <p class="panel-section-label">MENERIMA PENERAPAN DARI</p>
+          <div class="panel-chip-list">
+            <button
+              v-for="edge in panelRelations.appliedFrom"
+              :key="edge.id"
+              type="button"
+              class="chip chip-applied"
+              :title="relationEdgeDescription(edge)"
+              @click="reveal(nodeById.get(relationTargetId(edge, 'incoming'))!)"
+            >
+              {{ nodeById.get(relationTargetId(edge, 'incoming'))?.name }}
+            </button>
+          </div>
+        </template>
+
+        <template v-if="panelRelations.related.length">
+          <p class="panel-section-label">TERKAIT ⇢</p>
+          <div class="panel-chip-list">
+            <button
+              v-for="edge in panelRelations.related"
+              :key="edge.id"
+              type="button"
+              class="chip chip-related"
+              :title="relationEdgeDescription(edge)"
+              @click="reveal(nodeById.get(edge.source_id === selectedNode.id ? edge.target_id : edge.source_id)!)"
+            >
+              {{ nodeById.get(edge.source_id === selectedNode.id ? edge.target_id : edge.source_id)?.name }}
+            </button>
+          </div>
+        </template>
+
+        <div v-if="selectedNode.source_references.length" class="panel-sources">
+          <p class="panel-section-label">REFERENSI SUMBER</p>
+          <ul>
+            <li v-for="source in selectedNode.source_references" :key="source">
+              <a v-if="isExternalSource(source)" :href="source" target="_blank" rel="noopener noreferrer">{{ source }}</a>
+              <span v-else>{{ source }}</span>
+            </li>
+          </ul>
+        </div>
+
         <button
-          v-if="selectedNode.childIds.length && selectedNode.level > 0"
+          v-if="selectedNode.childIds.length && selectedNode.node_type !== 'root'"
           type="button"
           class="btn panel-toggle"
           :class="{ red: !selectedNode.expanded }"
@@ -815,6 +1228,13 @@ onBeforeUnmount(() => {
         >
           {{ selectedNode.expanded ? 'Tutup cabang' : 'Buka cabang' }}
         </button>
+        <NuxtLink
+          v-if="selectedNode.node_type === 'concept'"
+          :to="{ path: '/checkpoint', query: { nodeId: selectedNode.id, returnTo: 'knowledge-graph' } }"
+          class="btn panel-toggle red"
+        >
+          <Sparkles class="mr-1 inline h-4 w-4" /> Mulai Concept Checkpoint
+        </NuxtLink>
       </div>
     </template>
   </aside>
@@ -873,14 +1293,28 @@ onBeforeUnmount(() => {
   stroke-width: 4.5;
 }
 
-.edge.cross {
+.edge-prerequisite_of {
+  stroke: var(--graph-red);
+  stroke-dasharray: 8 5;
+  stroke-width: 2.2;
+  marker-end: url(#arrow-prerequisite);
+}
+
+.edge-applied_in {
+  stroke: #49443d;
+  stroke-dasharray: 10 3 2 3;
+  stroke-width: 2.2;
+  marker-end: url(#arrow-applied);
+}
+
+.edge-related_to {
   stroke: #8f8777;
   stroke-width: 2;
   stroke-dasharray: 2 9;
 }
 
-.edge.cross.act {
-  stroke: var(--graph-red);
+.graph-edges marker path {
+  fill: context-stroke;
 }
 
 .node {
@@ -907,6 +1341,18 @@ onBeforeUnmount(() => {
 
 .node:hover {
   box-shadow: calc(var(--node-shadow) + 2px) calc(var(--node-shadow) + 2px) 0 var(--graph-ink);
+}
+
+.node.is-drag-ready,
+.node.is-dragging {
+  cursor: grabbing;
+  outline: 3px dashed var(--graph-red);
+  outline-offset: 4px;
+}
+
+.node.is-dragging {
+  z-index: 4;
+  --node-shadow: 7px;
 }
 
 .node.sel {
@@ -967,7 +1413,7 @@ onBeforeUnmount(() => {
   max-width: 158px;
   align-items: center;
   gap: 8px;
-  padding: 10px 14px;
+  padding: 24px 14px 10px;
   border-width: 3.5px;
   --node-shadow: 5px;
   font-size: 14px;
@@ -994,7 +1440,7 @@ onBeforeUnmount(() => {
   max-width: 140px;
   min-height: 34px;
   place-items: center;
-  padding: 8px 12px;
+  padding: 19px 12px 8px;
   border-radius: 12px;
   font-size: 12.5px;
 }
@@ -1004,7 +1450,7 @@ onBeforeUnmount(() => {
   max-width: 136px;
   min-height: 32px;
   place-items: center;
-  padding: 7px 12px;
+  padding: 17px 12px 7px;
   border-width: 2.5px;
   border-radius: 999px;
   background: #f6f2ea;
@@ -1012,6 +1458,62 @@ onBeforeUnmount(() => {
   font-size: 11.5px;
   font-weight: 700;
 }
+
+.node.mastered {
+  border-color: #9c791b;
+  background: #f3d880;
+  color: #171717;
+}
+
+.node.mastered .node-scope {
+  border-color: #9c791b;
+  background: #fff3bf;
+}
+
+.node-scope {
+  position: absolute;
+  z-index: 1;
+  top: 4px;
+  right: 4px;
+  display: inline-flex;
+  min-width: 22px;
+  min-height: 12px;
+  align-items: center;
+  justify-content: center;
+  padding: 1px 3px;
+  border: 1px solid var(--graph-ink);
+  border-radius: 4px;
+  background: #e8e4db;
+  color: #171717;
+  font-size: 6px;
+  font-weight: 900;
+  letter-spacing: 0.03em;
+  line-height: 1;
+}
+
+.node.l0 .node-scope {
+  top: 8px;
+  right: 8px;
+  border-color: #fff;
+  background: #fff;
+  color: #171717;
+  font-size: 6px;
+  letter-spacing: 0.03em;
+}
+
+.node-scope-observed {
+  background: #f3d880;
+}
+
+.node-scope-foundational {
+  background: #ffd9d6;
+}
+
+.node-scope-enrichment {
+  background: #d7e4f2;
+}
+
+.graph-save-warning { color: #ad2933; }
 
 .xb,
 .sb {
@@ -1195,8 +1697,11 @@ onBeforeUnmount(() => {
   right: 0;
   bottom: 0;
   left: 0;
-  max-height: 46vh;
-  overflow: auto;
+  display: flex;
+  max-height: 68vh;
+  max-height: min(68dvh, 560px);
+  flex-direction: column;
+  overflow: hidden;
   padding-bottom: env(safe-area-inset-bottom, 0px);
   border: 3px solid var(--graph-ink);
   border-bottom: 0;
@@ -1212,12 +1717,17 @@ onBeforeUnmount(() => {
 }
 
 .panel-top-line {
+  flex: none;
   height: 14px;
   border-bottom: 3px solid var(--graph-ink);
   background: radial-gradient(var(--graph-red) 1.4px, transparent 1.7px) 0 0 / 6px 6px;
 }
 
 .panel-content {
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 12px 16px 16px;
   font-family: Archivo, system-ui, "Segoe UI", sans-serif;
 }
@@ -1264,7 +1774,7 @@ onBeforeUnmount(() => {
   line-height: 1.4;
 }
 
-.panel-status {
+.panel-metadata {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
@@ -1300,6 +1810,53 @@ onBeforeUnmount(() => {
   border-style: dashed;
 }
 
+.chip-prerequisite {
+  border-color: var(--graph-red);
+}
+
+.chip-applied {
+  border-color: #49443d;
+  border-style: double;
+}
+
+.panel-parent {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  margin-top: 10px;
+  color: #666;
+  font-size: 11px;
+}
+
+.panel-parent button {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--graph-red);
+  cursor: pointer;
+  font: inherit;
+  font-weight: 800;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.panel-sources ul {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding-left: 18px;
+  color: #514c45;
+  font-size: 10px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.panel-sources a {
+  color: #ad2029;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 .panel-section-label {
   margin: 12px 0 6px;
 }
@@ -1325,6 +1882,26 @@ onBeforeUnmount(() => {
     border-radius: 20px;
     box-shadow: 6px 6px 0 var(--graph-ink);
     transform: translateY(140%);
+  }
+
+  .graph-panel[data-open="1"] {
+    transform: none;
+  }
+}
+
+@media (max-width: 767px) and (orientation: landscape) {
+  .graph-panel {
+    top: max(10px, env(safe-area-inset-top, 0px));
+    right: max(10px, env(safe-area-inset-right, 0px));
+    bottom: max(10px, env(safe-area-inset-bottom, 0px));
+    left: auto;
+    width: min(380px, 46vw);
+    max-height: none;
+    padding-bottom: 0;
+    border-bottom: 3px solid var(--graph-ink);
+    border-radius: 18px;
+    box-shadow: 5px 5px 0 var(--graph-ink);
+    transform: translateX(calc(100% + 20px));
   }
 
   .graph-panel[data-open="1"] {

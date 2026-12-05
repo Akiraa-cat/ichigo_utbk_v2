@@ -1,5 +1,5 @@
 <script setup>
-import { ref, watch } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { AlertTriangle, CheckCircle2, Info, LoaderCircle, Palette, Save, Trash2, X } from '@lucide/vue'
 import { useApp } from '~/composables/useApp'
 
@@ -19,6 +19,8 @@ const pfName = ref('')
 const pfColorHex = ref('#D94A50')
 const savingApplication = ref(false)
 const confirmPending = ref(false)
+const confirmDialogElement = ref(null)
+let confirmTrigger = null
 
 watch(
   [isAddPlatformOpen, editingApplication],
@@ -29,6 +31,27 @@ watch(
   },
   { immediate: true },
 )
+
+watch(confirmDialog, async (dialog) => {
+  if (dialog) {
+    confirmTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    await nextTick()
+    confirmDialogElement.value?.querySelector('button')?.focus()
+  } else {
+    if (confirmTrigger?.isConnected) confirmTrigger.focus()
+    confirmTrigger = null
+  }
+})
+
+function handleConfirmEscape(event) {
+  if (event.key === 'Escape' && confirmDialog.value) {
+    event.preventDefault()
+    dismissConfirm()
+  }
+}
+
+onMounted(() => document.addEventListener('keydown', handleConfirmEscape))
+onBeforeUnmount(() => document.removeEventListener('keydown', handleConfirmEscape))
 
 async function handleSavePlatform() {
   if (savingApplication.value) return
@@ -119,8 +142,14 @@ function closeApplicationModal() {
 
   <div
     v-if="confirmDialog"
+    ref="confirmDialogElement"
+    role="alertdialog"
+    aria-modal="true"
+    aria-labelledby="shared-confirm-title"
     class="fixed inset-0 z-[70] bg-ink/60 backdrop-blur-sm flex items-center justify-center p-4"
+    tabindex="-1"
     @click="dismissConfirm"
+    @keydown.esc="dismissConfirm"
   >
     <div class="relative w-full max-w-sm bg-surface rounded-xl p-5 border-2 border-ink manga-shadow-lg" @click.stop>
       <div class="flex items-start gap-3">
@@ -128,7 +157,7 @@ function closeApplicationModal() {
           <Trash2 class="w-5 h-5" />
         </div>
         <div>
-          <h2 class="font-bebas text-xl text-primary uppercase">{{ confirmDialog.title }}</h2>
+          <h2 id="shared-confirm-title" class="font-bebas text-xl text-primary uppercase">{{ confirmDialog.title }}</h2>
           <p class="text-xs text-ink mt-1.5 leading-relaxed">{{ confirmDialog.description }}</p>
         </div>
       </div>
@@ -139,6 +168,7 @@ function closeApplicationModal() {
         <button
           type="button"
           :disabled="confirmPending"
+          :aria-busy="confirmPending"
           class="px-4 py-2 bg-primary text-on-primary rounded-lg text-xs font-bold uppercase border border-ink flex items-center gap-1.5 cursor-pointer disabled:cursor-wait disabled:opacity-60"
           @click="runConfirm"
         >

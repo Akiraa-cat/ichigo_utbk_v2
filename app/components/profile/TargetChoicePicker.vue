@@ -1,5 +1,5 @@
 <script setup>
-import { onBeforeUnmount, ref, watch } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { LoaderCircle, Search, X } from '@lucide/vue'
 
 const referenceCache = new Map()
@@ -28,6 +28,7 @@ const props = defineProps({
 })
 const emit = defineEmits(['update:modelValue'])
 
+const root = ref(null)
 const institutionId = ref(props.modelValue.institutionId || '')
 const institutionName = ref(props.modelValue.institutionName || '')
 const institutionQuery = ref(props.modelValue.institutionId ? props.modelValue.institutionName : '')
@@ -41,6 +42,8 @@ const programOpen = ref(false)
 const institutionLoading = ref(false)
 const programLoading = ref(false)
 const searchError = ref('')
+const institutionActiveIndex = ref(0)
+const programActiveIndex = ref(0)
 let institutionTimer
 let programTimer
 let institutionRequest = 0
@@ -58,7 +61,48 @@ watch(() => props.modelValue, (value) => {
 onBeforeUnmount(() => {
   clearTimeout(institutionTimer)
   clearTimeout(programTimer)
+  document.removeEventListener('pointerdown', closeOnOutsidePointer)
 })
+
+onMounted(() => document.addEventListener('pointerdown', closeOnOutsidePointer))
+
+function closeOnOutsidePointer(event) {
+  if (!root.value?.contains(event.target)) {
+    institutionOpen.value = false
+    programOpen.value = false
+  }
+}
+
+function handleListKeydown(event, type) {
+  const isInstitution = type === 'institution'
+  const isOpen = isInstitution ? institutionOpen.value : programOpen.value
+  const results = isInstitution ? institutionResults.value : programResults.value
+  const activeIndex = isInstitution ? institutionActiveIndex : programActiveIndex
+  const choose = isInstitution ? chooseInstitution : chooseProgram
+
+  if (event.key === 'Escape') {
+    if (isOpen) {
+      event.preventDefault()
+      event.stopPropagation()
+      if (isInstitution) institutionOpen.value = false
+      else programOpen.value = false
+    }
+    return
+  }
+  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    if (!results.length) return
+    event.preventDefault()
+    if (isInstitution) institutionOpen.value = true
+    else programOpen.value = true
+    const direction = event.key === 'ArrowDown' ? 1 : -1
+    activeIndex.value = (activeIndex.value + direction + results.length) % results.length
+    return
+  }
+  if (event.key === 'Enter' && isOpen && results[activeIndex.value]) {
+    event.preventDefault()
+    choose(results[activeIndex.value])
+  }
+}
 
 function emitSelection() {
   emit('update:modelValue', {
@@ -72,6 +116,7 @@ function emitSelection() {
 function handleInstitutionInput(event) {
   const query = event.target.value
   institutionQuery.value = query
+  institutionActiveIndex.value = 0
   institutionId.value = ''
   institutionName.value = query
   programId.value = ''
@@ -105,7 +150,10 @@ function scheduleInstitutionSearch(query) {
     try {
       const result = await $fetch('/api/reference/institutions', { query: { q: query.trim() } })
       cacheReferenceResults(cacheKey, result.items)
-      if (requestId === institutionRequest && !institutionId.value) institutionResults.value = result.items
+      if (requestId === institutionRequest && !institutionId.value) {
+        institutionResults.value = result.items
+        institutionActiveIndex.value = 0
+      }
     } catch {
       if (requestId === institutionRequest) searchError.value = 'Pencarian perguruan tinggi gagal. Coba lagi.'
     } finally {
@@ -131,6 +179,7 @@ function chooseInstitution(item) {
 function handleProgramInput(event) {
   const query = event.target.value
   programQuery.value = query
+  programActiveIndex.value = 0
   programId.value = ''
   programName.value = query
   searchError.value = ''
@@ -164,6 +213,7 @@ function scheduleProgramSearch(query) {
       cacheReferenceResults(cacheKey, result.items)
       if (requestId === programRequest && selectedInstitutionId === institutionId.value && !programId.value) {
         programResults.value = result.items
+        programActiveIndex.value = 0
       }
     } catch {
       if (requestId === programRequest) searchError.value = 'Pencarian program studi gagal. Coba lagi.'
@@ -210,7 +260,7 @@ function clearSelection() {
 </script>
 
 <template>
-  <fieldset class="flex flex-col gap-3">
+  <fieldset ref="root" class="flex flex-col gap-3">
     <legend class="text-sm font-bold text-ink">
       {{ title }}<span v-if="!optional" class="align-super text-[0.65em] leading-none text-primary" aria-label="wajib">&nbsp;*</span>
     </legend>
@@ -230,12 +280,13 @@ function clearSelection() {
           aria-autocomplete="list"
           :aria-expanded="institutionOpen"
           :aria-controls="`${id}-institution-results`"
+          :aria-activedescendant="institutionOpen && institutionResults[institutionActiveIndex] ? `${id}-institution-option-${institutionActiveIndex}` : undefined"
           :aria-label="`${title}: cari perguruan tinggi`"
           placeholder="Ketik minimal 2 karakter"
           class="w-full bg-surface-container text-ink text-sm pl-9 pr-10 py-3 rounded-lg border border-ink/25"
           @input="handleInstitutionInput"
           @focus="institutionOpen = institutionResults.length > 0"
-          @keydown.esc="institutionOpen = false"
+          @keydown="handleListKeydown($event, 'institution')"
         >
         <LoaderCircle v-if="institutionLoading" class="absolute right-3 top-3 w-4 h-4 animate-spin text-ink-muted" />
         <button
@@ -254,13 +305,16 @@ function clearSelection() {
           class="absolute top-full left-0 right-0 z-30 mt-1 max-h-56 overflow-y-auto rounded-lg border-2 border-ink bg-surface shadow-lg"
         >
           <button
-            v-for="item in institutionResults"
+            v-for="(item, index) in institutionResults"
             :key="item.id"
+            :id="`${id}-institution-option-${index}`"
             type="button"
             role="option"
             :aria-selected="institutionId === item.id"
-            class="block w-full px-3 py-2 text-left text-sm hover:bg-surface-container border-b border-ink/10 last:border-b-0"
+            class="block w-full border-b border-ink/10 px-3 py-2 text-left text-sm last:border-b-0 hover:bg-surface-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+            :class="institutionActiveIndex === index ? 'bg-manga-red-soft/60' : ''"
             @mousedown.prevent
+            @mouseenter="institutionActiveIndex = index"
             @click="chooseInstitution(item)"
           >
             <span class="block font-semibold text-ink">{{ item.name }}</span>
@@ -287,13 +341,14 @@ function clearSelection() {
           aria-autocomplete="list"
           :aria-expanded="programOpen"
           :aria-controls="`${id}-program-results`"
+          :aria-activedescendant="programOpen && programResults[programActiveIndex] ? `${id}-program-option-${programActiveIndex}` : undefined"
           :aria-label="`${title}: cari program studi`"
           placeholder="Pilih perguruan tinggi terlebih dahulu"
           :disabled="!institutionId"
           class="w-full bg-surface-container text-ink text-sm pl-9 pr-10 py-3 rounded-lg border border-ink/25 disabled:opacity-50"
           @input="handleProgramInput"
           @focus="programOpen = programResults.length > 0"
-          @keydown.esc="programOpen = false"
+          @keydown="handleListKeydown($event, 'program')"
         >
         <LoaderCircle v-if="programLoading" class="absolute right-3 top-3 w-4 h-4 animate-spin text-ink-muted" />
         <button
@@ -312,13 +367,16 @@ function clearSelection() {
           class="absolute top-full left-0 right-0 z-30 mt-1 max-h-56 overflow-y-auto rounded-lg border-2 border-ink bg-surface shadow-lg"
         >
           <button
-            v-for="item in programResults"
+            v-for="(item, index) in programResults"
             :key="item.id"
+            :id="`${id}-program-option-${index}`"
             type="button"
             role="option"
             :aria-selected="programId === item.id"
-            class="block w-full px-3 py-2 text-left text-sm hover:bg-surface-container border-b border-ink/10 last:border-b-0"
+            class="block w-full border-b border-ink/10 px-3 py-2 text-left text-sm last:border-b-0 hover:bg-surface-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+            :class="programActiveIndex === index ? 'bg-manga-red-soft/60' : ''"
             @mousedown.prevent
+            @mouseenter="programActiveIndex = index"
             @click="chooseProgram(item)"
           >
             <span class="block font-semibold text-ink">{{ item.name }}</span>

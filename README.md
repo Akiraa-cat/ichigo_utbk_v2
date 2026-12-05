@@ -59,6 +59,12 @@ English entries, preserves existing vocabulary IDs and valid synonym relations,
 and can be rerun after interruption. Indonesian entries are audited using their
 own required fields and are not sent to Gemini.
 
+Concept Checkpoint uses the same primary `GEMINI_API_KEY` and `GEMINI_MODEL`.
+Optionally set `GEMINI_BACKUP_API_KEY` and `GEMINI_BACKUP_MODEL` for a separate
+Google Cloud project. The backup is isolated to checkpoint generation and is
+tried only after a primary rate limit, timeout, or server error. A matching
+manual question set is used if both providers are temporarily unavailable.
+
 ## Existing features
 
 - UTBK applications and tryout scores with score reports

@@ -58,6 +58,10 @@ export function validateMateriTopic(value: unknown): string {
   return topic
 }
 
+export function validateMateriDescription(value: unknown): string | null {
+  return text(value, 'Deskripsi materi', 1000)
+}
+
 export function validateMateriContent(value: unknown): MateriContentInput {
   if (!isRecord(value)) throw createError({ statusCode: 400, statusMessage: 'Konten tidak valid.' })
   if (value.contentType !== undefined && value.contentType !== 'lesson') {

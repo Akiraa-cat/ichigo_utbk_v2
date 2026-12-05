@@ -3,6 +3,7 @@ import {
   createFolderSlug,
   isFolderInBranch,
   parseMateriContentData,
+  validateMateriDescription,
   validateMateriContent,
   validateMateriTopic,
 } from '../server/utils/materi'
@@ -29,6 +30,10 @@ assert.match(createFolderSlug('Fisika Dasar', '12345678-0000'), /^fisika-dasar-1
 assert.deepEqual(parseMateriContentData('{"intro":"dasar"}'), { intro: 'dasar' })
 assert.equal(validateMateriTopic('Metode Cramer SPLDV'), 'Metode Cramer SPLDV')
 assert.throws(() => validateMateriTopic('AI'))
+assert.equal(validateMateriDescription('Fokus pada contoh soal.'), 'Fokus pada contoh soal.')
+assert.equal(validateMateriDescription('  '), null)
+assert.throws(() => validateMateriDescription('x'.repeat(1001)))
+assert.throws(() => validateMateriDescription(42))
 assert.equal(isFolderInBranch([
   { folderId: 'math', parentFolderId: null, slug: 'matematika' },
   { folderId: 'topic', parentFolderId: 'math', slug: 'metode-cramer' },

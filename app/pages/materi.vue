@@ -1,6 +1,12 @@
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
-import { ArrowLeft, BookOpen, Check, ChevronRight, FolderOpen, FolderPlus, Pencil, Plus, Sparkles, Trash2, X } from '@lucide/vue'
+import { ArrowLeft, BookOpen, Check, ChevronRight, FolderOpen, FolderPlus, Pencil, Plus, Sparkles, Trash2, X, Sigma, LoaderCircle } from '@lucide/vue'
+import { useApp } from '~/composables/useApp'
+import MathExpression from '~/components/shared/MathExpression.vue'
+import MathText from '~/components/shared/MathText.vue'
+import SelectDropdown from '~/components/shared/SelectDropdown.vue'
+import SafeSvgDiagram from '~/components/shared/SafeSvgDiagram.vue'
+import { isEquationTableColumn } from '~/utils/materiText'
 
 const folders = ref([])
 const contents = ref([])
@@ -15,15 +21,34 @@ const editingId = ref(null)
 const editorError = ref('')
 const drafts = ref([])
 const draftPreview = ref(null)
+const checkpointMasteryByContent = ref({})
+const checkpointProgressError = ref('')
+const checkpointMasteryLabels = {
+  unlearned: 'Belum Diverifikasi',
+  learning: 'Belum Diverifikasi',
+  reinforcement: 'Perlu Penguatan',
+  mastered: 'Terverifikasi',
+}
 const aiGeneratorOpen = ref(false)
 const aiFolderId = ref('')
 const aiTopic = ref('')
+const aiDescription = ref('')
 const aiGenerating = ref(false)
 const aiError = ref('')
 const aiActionBusy = ref(false)
 const revisionOpen = ref(false)
 const revisionInstructions = ref('')
 const revisionError = ref('')
+const equationOpen = ref(false)
+const equationValue = ref('')
+const equationMode = ref('block')
+const equationError = ref('')
+const moveDialogOpen = ref(false)
+const contentBeingMoved = ref(null)
+const moveTargetFolderId = ref('')
+const movingContent = ref(false)
+const moveError = ref('')
+const { askConfirm, pushToast } = useApp()
 const form = reactive({
   name: '',
   description: '',
@@ -46,6 +71,23 @@ const breadcrumbs = computed(() => {
 })
 const childFolders = computed(() => folders.value.filter(folder => folder.parentFolderId === currentFolderId.value))
 const folderContents = computed(() => contents.value.filter(content => content.folderId === currentFolderId.value))
+const moveDestinationFolders = computed(() => folders.value.filter(folder => folder.folderId !== contentBeingMoved.value?.folderId))
+const moveDestinationOptions = computed(() => moveDestinationFolders.value.map(folder => ({
+  value: folder.folderId,
+  label: folderPath(folder.folderId),
+})))
+const editorFolderOptions = computed(() => folders.value.map(folder => ({
+  value: folder.folderId,
+  label: folderPath(folder.folderId),
+})))
+const mathematicsFolderOptions = computed(() => mathematicsFolders.value.map(folder => ({
+  value: folder.folderId,
+  label: folderPath(folder.folderId),
+})))
+const equationModeOptions = [
+  { value: 'inline', label: 'Inline' },
+  { value: 'block', label: 'Block' },
+]
 const isMathematicsBranch = computed(() => breadcrumbs.value.some(folder => folder.slug === 'matematika'))
 const mathematicsFolders = computed(() => folders.value.filter(folder => {
   let current = folder
@@ -97,7 +139,26 @@ async function loadMateri() {
   }
 }
 
-onMounted(loadMateri)
+onMounted(async () => {
+  await loadMateri()
+  await loadCheckpointProgress()
+})
+
+async function loadCheckpointProgress() {
+  checkpointProgressError.value = ''
+  try {
+    const progress = await $fetch('/api/checkpoints/progress')
+    checkpointMasteryByContent.value = Object.fromEntries(progress
+      .filter(item => item.contentId)
+      .map(item => [item.contentId, {
+        masteryStatus: item.masteryStatus,
+        lastAccuracy: item.lastAccuracy,
+        attempts: item.attempts,
+      }]))
+  } catch {
+    checkpointProgressError.value = 'Status checkpoint materi belum dapat dimuat.'
+  }
+}
 
 async function loadDrafts() {
   if (!isMathematicsBranch.value) {
@@ -156,6 +217,7 @@ function leaveContent() {
 function openAiGenerator() {
   aiFolderId.value = currentFolderId.value || ''
   aiTopic.value = ''
+  aiDescription.value = ''
   aiError.value = ''
   aiGeneratorOpen.value = true
 }
@@ -167,7 +229,7 @@ async function generateAiDraft() {
   try {
     const draft = await $fetch('/api/materi/drafts', {
       method: 'POST',
-      body: { folderId: aiFolderId.value, topic: aiTopic.value },
+      body: { folderId: aiFolderId.value, topic: aiTopic.value, description: aiDescription.value },
     })
     drafts.value = [draft, ...drafts.value.filter(item => item.draftId !== draft.draftId)]
     aiGeneratorOpen.value = false
@@ -251,6 +313,10 @@ function openContentEditor(content = null) {
 
 async function saveEditor() {
   if (saving.value) return
+  if (editorType.value === 'content' && (!form.folderId || !form.title.trim())) {
+    editorError.value = 'Pilih folder tujuan dan isi judul pelajaran terlebih dahulu.'
+    return
+  }
   saving.value = true
   editorError.value = ''
   try {
@@ -300,25 +366,148 @@ async function saveEditor() {
 }
 
 async function deleteFolder(folder) {
-  if (!window.confirm(`Hapus folder "${folder.name}" beserta isi dan subfoldernya?`)) return
-  try {
-    await $fetch(`/api/materi/folders/${encodeURIComponent(folder.folderId)}`, { method: 'DELETE' })
-    if (currentFolderId.value === folder.folderId) goToBreadcrumb(-1)
-    await loadMateri()
-  } catch (error) {
-    pageError.value = error?.data?.statusMessage || 'Folder gagal dihapus.'
-  }
+  await askConfirm({
+    title: 'Hapus Folder',
+    description: `Folder “${folder.name}” beserta isi dan subfoldernya akan dihapus. Tindakan ini tidak dapat dibatalkan.`,
+    cancelLabel: 'Batal',
+    confirmLabel: 'Hapus folder',
+    onConfirm: async () => {
+      try {
+        await $fetch(`/api/materi/folders/${encodeURIComponent(folder.folderId)}`, { method: 'DELETE' })
+        if (currentFolderId.value === folder.folderId) goToBreadcrumb(-1)
+        await loadMateri()
+        pushToast({ type: 'success', title: 'Folder Dihapus', subtitle: `Folder “${folder.name}” berhasil dihapus.` })
+        return true
+      } catch (error) {
+        throw new Error(error?.data?.statusMessage || 'Folder gagal dihapus.')
+      }
+    },
+  })
 }
 
 async function deleteContent(content) {
-  if (!window.confirm(`Hapus materi "${content.title}"?`)) return
-  try {
-    await $fetch(`/api/materi/contents/${encodeURIComponent(content.contentId)}`, { method: 'DELETE' })
-    selectedContentId.value = null
-    await loadMateri()
-  } catch (error) {
-    pageError.value = error?.data?.statusMessage || 'Materi gagal dihapus.'
+  await askConfirm({
+    title: 'Hapus Materi',
+    description: `Materi “${content.title}” akan dihapus. Tindakan ini tidak dapat dibatalkan.`,
+    cancelLabel: 'Batal',
+    confirmLabel: 'Hapus materi',
+    onConfirm: async () => {
+      try {
+        await $fetch(`/api/materi/contents/${encodeURIComponent(content.contentId)}`, { method: 'DELETE' })
+        selectedContentId.value = null
+        await loadMateri()
+        pushToast({ type: 'success', title: 'Materi Dihapus', subtitle: `Materi “${content.title}” berhasil dihapus.` })
+        return true
+      } catch (error) {
+        throw new Error(error?.data?.statusMessage || 'Materi gagal dihapus.')
+      }
+    },
+  })
+}
+
+function openMoveDialog(content) {
+  contentBeingMoved.value = content
+  moveTargetFolderId.value = moveDestinationFolders.value[0]?.folderId || ''
+  moveError.value = ''
+  moveDialogOpen.value = true
+}
+
+function closeMoveDialog() {
+  if (movingContent.value) return
+  moveDialogOpen.value = false
+  contentBeingMoved.value = null
+  moveTargetFolderId.value = ''
+  moveError.value = ''
+}
+
+async function moveContentToFolder() {
+  const content = contentBeingMoved.value
+  const destination = folderById.value.get(moveTargetFolderId.value)
+  if (movingContent.value || !content || !destination) {
+    moveError.value = 'Pilih folder tujuan yang valid.'
+    return
   }
+  if (destination.folderId === content.folderId) {
+    moveError.value = 'Materi sudah berada di folder tersebut.'
+    return
+  }
+
+  movingContent.value = true
+  moveError.value = ''
+  try {
+    await $fetch(`/api/materi/contents/${encodeURIComponent(content.contentId)}`, {
+      method: 'PUT',
+      body: {
+        folderId: destination.folderId,
+        contentType: content.contentType || 'lesson',
+        title: content.title,
+        contentData: content.contentData || {},
+      },
+    })
+    const shouldOpenDestination = selectedContentId.value === content.contentId
+    if (shouldOpenDestination) currentFolderId.value = destination.folderId
+    await loadMateri()
+    if (shouldOpenDestination) {
+      openContent(contents.value.find(item => item.contentId === content.contentId) || content)
+      await loadDrafts()
+    }
+    moveDialogOpen.value = false
+    contentBeingMoved.value = null
+    pushToast({
+      type: 'success',
+      title: 'Materi Dipindahkan',
+      subtitle: `“${content.title}” dipindahkan ke ${folderPath(destination.folderId)}.`,
+    })
+  } catch (error) {
+    moveError.value = error?.data?.statusMessage || 'Materi gagal dipindahkan. Coba lagi.'
+  } finally {
+    movingContent.value = false
+  }
+}
+
+function openEquationEditor() {
+  equationValue.value = ''
+  equationMode.value = 'block'
+  equationError.value = ''
+  equationOpen.value = true
+}
+
+function insertEquation() {
+  let contentData
+  try {
+    contentData = JSON.parse(form.contentDataText)
+  } catch {
+    equationError.value = 'Simpan atau perbaiki JSON konten sebelum menyisipkan persamaan.'
+    return
+  }
+  if (!equationValue.value.trim()) {
+    equationError.value = 'Masukkan ekspresi LaTeX terlebih dahulu.'
+    return
+  }
+  if (!contentData || typeof contentData !== 'object' || Array.isArray(contentData)) {
+    equationError.value = 'Struktur konten harus berupa objek JSON.'
+    return
+  }
+  if (equationMode.value === 'inline') {
+    if (contentData.intro !== undefined && typeof contentData.intro !== 'string') {
+      equationError.value = 'Field intro harus berupa teks sebelum menambahkan persamaan inline.'
+      return
+    }
+    contentData.intro = `${contentData.intro || ''}${contentData.intro ? ' ' : ''}\\(${equationValue.value.trim()}\\)`
+  } else {
+    if (contentData.blocks === undefined) contentData.blocks = []
+    if (!Array.isArray(contentData.blocks)) {
+      equationError.value = 'Field blocks harus berupa array sebelum menambahkan persamaan block.'
+      return
+    }
+    contentData.blocks.push({
+      type: 'formula',
+      heading: 'Persamaan',
+      formula: equationValue.value.trim(),
+    })
+  }
+  form.contentDataText = JSON.stringify(contentData, null, 2)
+  equationOpen.value = false
 }
 
 </script>
@@ -380,6 +569,7 @@ async function deleteContent(content) {
           </div>
           <div v-else class="flex gap-2">
             <button type="button" aria-label="Edit materi" class="rounded border border-ink/20 p-2 text-ink hover:bg-surface-container" @click="openContentEditor(selectedContent)"><Pencil class="h-4 w-4" /></button>
+            <button type="button" aria-label="Pindahkan materi ke folder" class="rounded border border-ink/20 p-2 text-ink-muted hover:bg-manga-red-soft hover:text-primary" @click="openMoveDialog(selectedContent)"><FolderOpen class="h-4 w-4" /></button>
             <button type="button" aria-label="Hapus materi" class="rounded border border-ink/20 p-2 text-primary hover:bg-manga-red-soft" @click="deleteContent(selectedContent)"><Trash2 class="h-4 w-4" /></button>
           </div>
         </div>
@@ -391,23 +581,30 @@ async function deleteContent(content) {
         </p>
           <p class="text-[10px] font-bold uppercase tracking-widest text-primary">PELAJARAN</p>
           <h2 class="mt-1 font-bebas text-4xl text-ink">{{ selectedContent.title }}</h2>
-          <p v-if="selectedContent.contentData?.intro" class="mt-3 max-w-3xl text-sm leading-relaxed text-ink-muted">{{ selectedContent.contentData.intro }}</p>
+          <MathText v-if="selectedContent.contentData?.intro" :value="selectedContent.contentData.intro" block class="mt-3 max-w-3xl text-sm leading-relaxed text-ink-muted" />
           <div v-if="selectedContent.contentData?.objectives?.length" class="mt-4 rounded-lg border border-ink/15 bg-surface-container-low p-3">
             <h3 class="font-condensed text-base font-bold text-ink">Tujuan belajar</h3>
             <ul class="mt-2 list-disc space-y-1 pl-5 text-sm text-ink-muted">
-              <li v-for="(objective, index) in selectedContent.contentData.objectives" :key="index">{{ objective }}</li>
+              <li v-for="(objective, index) in selectedContent.contentData.objectives" :key="index"><MathText :value="objective" /></li>
             </ul>
           </div>
           <div class="mt-6 flex flex-col gap-6">
             <article v-for="(block, index) in currentLessonBlocks" :key="`${block.type}-${index}`" class="border-t border-ink/10 pt-4">
               <template v-if="block.type === 'text'">
                 <h3 class="font-condensed text-xl font-bold text-ink">{{ block.heading }}</h3>
-                <p class="mt-2 max-w-3xl text-sm leading-relaxed text-ink-muted">{{ block.body }}</p>
+                <MathText :value="block.body" block class="mt-2 max-w-3xl text-sm leading-relaxed text-ink-muted" />
               </template>
               <template v-else-if="block.type === 'formula'">
                 <h3 class="font-condensed text-xl font-bold text-ink">{{ block.heading }}</h3>
-                <p class="mt-3 inline-block rounded-lg border-2 border-ink bg-surface-container-low px-5 py-3 font-bebas text-3xl text-primary">{{ block.formula }}</p>
-                <p v-if="block.caption" class="mt-2 text-xs text-ink-muted">{{ block.caption }}</p>
+                <div class="mt-3 min-w-0 max-w-full rounded-lg border-2 border-ink bg-surface-container-low px-3 py-3 text-center text-xl text-primary sm:px-5">
+                  <MathExpression :value="block.formula" display />
+                </div>
+                <MathText v-if="block.caption" :value="block.caption" block class="mt-2 text-xs text-ink-muted" />
+              </template>
+              <template v-else-if="block.type === 'diagram'">
+                <h3 class="font-condensed text-xl font-bold text-ink">{{ block.heading }}</h3>
+                <SafeSvgDiagram :source="block.svg" class="mt-3 w-full max-w-2xl overflow-hidden rounded-lg border border-ink/15 bg-surface-container-low p-3" />
+                <MathText v-if="block.caption" :value="block.caption" block class="mt-2 text-xs text-ink-muted" />
               </template>
               <template v-else-if="block.type === 'right_triangle'">
                 <h3 class="font-condensed text-xl font-bold text-ink">Segitiga siku-siku</h3>
@@ -421,22 +618,22 @@ async function deleteContent(content) {
               </template>
               <template v-else-if="block.type === 'example'">
                 <h3 class="font-condensed text-xl font-bold text-ink">{{ block.heading }}</h3>
-                <p class="mt-2 text-sm leading-relaxed text-ink">{{ block.question }}</p>
-                <p class="mt-2 rounded-lg bg-surface-container-low p-3 font-mono text-sm text-ink">{{ block.solution }}</p>
-                <p class="mt-2 text-sm font-bold text-primary">Jawaban: {{ block.answer }}</p>
+                <MathText :value="block.question" block class="mt-2 text-sm leading-relaxed text-ink" />
+                <MathText :value="block.solution" block class="mt-2 min-w-0 max-w-full rounded-lg bg-surface-container-low p-3 text-sm text-ink" />
+                <div class="mt-2 flex gap-1 text-sm font-bold text-primary"><span>Jawaban:</span><MathText :value="block.answer" /></div>
               </template>
               <template v-else-if="block.type === 'steps'">
                 <h3 class="font-condensed text-xl font-bold text-ink">{{ block.heading }}</h3>
                 <ol class="mt-3 list-decimal space-y-2 pl-5 text-sm leading-relaxed text-ink-muted">
-                  <li v-for="(step, stepIndex) in block.steps" :key="stepIndex">{{ step }}</li>
+                  <li v-for="(step, stepIndex) in block.steps" :key="stepIndex"><MathText :value="step" /></li>
                 </ol>
               </template>
               <template v-else-if="block.type === 'table'">
                 <h3 class="font-condensed text-xl font-bold text-ink">{{ block.heading }}</h3>
-                <div class="mt-3 overflow-x-auto rounded-lg border border-ink/20">
-                  <table class="w-full min-w-[28rem] border-collapse text-left text-sm">
-                    <thead class="bg-surface-container-low"><tr><th v-for="(header, headerIndex) in block.headers" :key="headerIndex" class="border-b border-ink/20 p-2 font-bold">{{ header }}</th></tr></thead>
-                    <tbody><tr v-for="(row, rowIndex) in block.rows" :key="rowIndex" class="border-t border-ink/10"><td v-for="(cell, cellIndex) in row" :key="cellIndex" class="p-2 align-top">{{ cell }}</td></tr></tbody>
+                <div class="mt-3 max-w-full overflow-hidden rounded-lg border border-ink/20">
+                  <table class="w-full table-fixed border-collapse text-left text-sm">
+                    <thead class="bg-surface-container-low"><tr><th v-for="(header, headerIndex) in block.headers" :key="headerIndex" class="break-words border-b border-ink/20 p-2 font-bold"><MathText :value="header" /></th></tr></thead>
+                    <tbody><tr v-for="(row, rowIndex) in block.rows" :key="rowIndex" class="border-t border-ink/10"><td v-for="(cell, cellIndex) in row" :key="cellIndex" class="break-words p-2 align-top"><MathExpression v-if="isEquationTableColumn(block.headers, cellIndex)" :value="cell" display /><MathText v-else :value="cell" /></td></tr></tbody>
                   </table>
                 </div>
               </template>
@@ -444,10 +641,10 @@ async function deleteContent(content) {
                 <h3 class="font-condensed text-xl font-bold text-ink">{{ block.heading }}</h3>
                 <ol class="mt-3 list-decimal space-y-4 pl-5">
                   <li v-for="(question, questionIndex) in block.questions || []" :key="questionIndex" class="pl-1">
-                    <p class="text-sm leading-relaxed text-ink">{{ question.question }}</p>
+                    <MathText :value="question.question" block class="text-sm leading-relaxed text-ink" />
                     <details v-if="question.answer || question.explanation" class="mt-2 text-xs">
                       <summary class="w-fit cursor-pointer font-bold text-primary">Lihat pembahasan</summary>
-                      <p class="mt-2 text-ink-muted"><template v-if="question.answer">Jawaban: <strong>{{ question.answer }}</strong>. </template>{{ question.explanation }}</p>
+                      <p class="mt-2 text-ink-muted"><template v-if="question.answer">Jawaban: <strong><MathText :value="question.answer" /></strong>. </template><MathText :value="question.explanation || ''" /></p>
                     </details>
                   </li>
                 </ol>
@@ -455,7 +652,24 @@ async function deleteContent(content) {
               <pre v-else class="overflow-x-auto rounded-lg bg-surface-container-low p-3 text-xs">{{ JSON.stringify(block, null, 2) }}</pre>
             </article>
           </div>
-          <p v-if="selectedContent.contentData?.verificationNote" class="mt-5 rounded-lg border border-amber-muted/50 bg-amber-muted/15 p-3 text-xs leading-relaxed text-ink">{{ selectedContent.contentData.verificationNote }}</p>
+          <MathText v-if="selectedContent.contentData?.verificationNote" :value="selectedContent.contentData.verificationNote" block class="mt-5 rounded-lg border border-amber-muted/50 bg-amber-muted/15 p-3 text-xs leading-relaxed text-ink" />
+          <section v-if="!draftPreview" class="mt-7 rounded-xl border-2 border-ink bg-surface-container-low p-4 manga-shadow-sm">
+            <div class="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <p class="text-[10px] font-bold uppercase tracking-widest text-primary">CEK PEMAHAMAN</p>
+                <h3 class="mt-1 font-condensed text-xl font-bold text-ink">Concept Checkpoint</h3>
+                <p class="mt-1 max-w-xl text-xs leading-relaxed text-ink-muted">Lima soal baru berjenjang dibuat dari bab ini. Hasil evaluasi tersimpan di akunmu.</p>
+                <p class="mt-2 text-xs font-bold text-ink">
+                  Status: {{ checkpointMasteryLabels[checkpointMasteryByContent[selectedContent.contentId]?.masteryStatus || 'unlearned'] || checkpointMasteryByContent[selectedContent.contentId]?.masteryStatus || 'Belum Diverifikasi' }}
+                  <span v-if="checkpointMasteryByContent[selectedContent.contentId]?.lastAccuracy != null"> · Terakhir {{ checkpointMasteryByContent[selectedContent.contentId]?.lastAccuracy }}%</span>
+                </p>
+                <p v-if="checkpointProgressError" role="status" class="mt-2 text-xs text-primary">{{ checkpointProgressError }}</p>
+              </div>
+              <NuxtLink :to="{ path: '/checkpoint', query: { contentId: selectedContent.contentId } }" class="inline-flex items-center gap-2 rounded-lg border-2 border-ink bg-primary px-4 py-2.5 text-xs font-bold uppercase text-on-primary">
+                <Sparkles class="h-4 w-4" /> Mulai checkpoint
+              </NuxtLink>
+            </div>
+          </section>
           <form v-if="draftPreview && revisionOpen" class="mt-6 border-t-2 border-ink/15 pt-4" @submit.prevent="reviseAiDraft">
             <label class="block text-xs font-bold uppercase text-ink">Instruksi revisi<textarea v-model.trim="revisionInstructions" required maxlength="2000" rows="3" placeholder="Contoh: Perjelas determinan utama dan tambahkan satu contoh soal." class="mt-1 w-full rounded-lg border-2 border-ink/25 bg-surface-container px-3 py-2.5 text-sm font-normal normal-case"></textarea></label>
             <p v-if="revisionError" role="alert" class="mt-2 text-sm text-primary">{{ revisionError }}</p>
@@ -507,12 +721,39 @@ async function deleteContent(content) {
               <BookOpen class="h-5 w-5 shrink-0 text-primary" /><span class="min-w-0"><span class="block font-condensed text-lg font-bold text-ink">{{ content.title }}</span><span class="block truncate text-xs text-ink-muted">{{ content.contentData?.intro || 'Buka pelajaran dan latihan.' }}</span></span><ChevronRight class="ml-auto h-4 w-4 shrink-0 text-ink-muted" />
             </button>
             <button type="button" :aria-label="`Edit ${content.title}`" class="rounded p-2 text-ink-muted hover:bg-surface-container" @click="openContentEditor(content)"><Pencil class="h-4 w-4" /></button>
+            <button type="button" :aria-label="`Pindahkan ${content.title} ke folder`" class="rounded p-2 text-ink-muted hover:bg-manga-red-soft hover:text-primary" @click="openMoveDialog(content)"><FolderOpen class="h-4 w-4" /></button>
             <button type="button" :aria-label="`Hapus ${content.title}`" class="rounded p-2 text-ink-muted hover:bg-manga-red-soft" @click="deleteContent(content)"><Trash2 class="h-4 w-4" /></button>
           </article>
         </section>
         <p v-if="!childFolders.length && !folderContents.length" class="rounded-xl border border-dashed border-ink/25 bg-surface p-6 text-center text-sm text-ink-muted">Folder ini belum memiliki subfolder atau materi.</p>
       </template>
     </template>
+
+    <div v-if="moveDialogOpen" class="fixed inset-0 z-[85] flex items-center justify-center bg-ink/60 p-4" @click.self="closeMoveDialog" @keydown.esc="closeMoveDialog">
+      <form role="dialog" aria-modal="true" aria-labelledby="move-dialog-title" class="w-full max-w-md rounded-xl border-2 border-ink bg-surface p-5 manga-shadow-lg" @submit.prevent="moveContentToFolder">
+        <div class="flex items-start justify-between gap-3">
+          <div>
+            <p class="text-[10px] font-bold uppercase tracking-widest text-primary">PINDAHKAN MATERI</p>
+            <h2 id="move-dialog-title" class="mt-1 font-bebas text-2xl text-ink">Pilih Folder Tujuan</h2>
+          </div>
+          <button type="button" aria-label="Tutup dialog pindahkan materi" :disabled="movingContent" class="rounded p-1 text-ink-muted hover:bg-surface-container disabled:opacity-50" @click="closeMoveDialog"><X class="h-5 w-5" /></button>
+        </div>
+        <p class="mt-4 rounded-lg border border-ink/15 bg-surface-container-low p-3 text-sm font-bold text-ink">{{ contentBeingMoved?.title }}</p>
+        <label class="mt-4 block text-xs font-bold uppercase text-ink">Folder tujuan
+          <SelectDropdown v-model="moveTargetFolderId" :options="moveDestinationOptions" label="Folder tujuan" placeholder="Pilih folder" searchable :disabled="movingContent || !moveDestinationFolders.length" />
+        </label>
+        <p class="mt-3 text-xs leading-relaxed text-ink-muted">Materi akan dipindahkan ke folder tujuan dan tetap tersedia di perpustakaan bersama.</p>
+        <p v-if="moveError" role="alert" class="mt-3 text-sm text-primary">{{ moveError }}</p>
+        <div class="mt-5 flex justify-end gap-2 border-t border-ink/10 pt-4">
+          <button type="button" :disabled="movingContent" class="rounded-lg border border-ink/25 bg-surface-container px-4 py-2.5 text-xs font-bold uppercase text-ink disabled:opacity-50" @click="closeMoveDialog">Batal</button>
+          <button type="submit" :disabled="movingContent || !moveTargetFolderId" class="inline-flex items-center gap-1.5 rounded-lg border-2 border-ink bg-primary px-4 py-2.5 text-xs font-bold uppercase text-on-primary disabled:cursor-wait disabled:opacity-50">
+            <LoaderCircle v-if="movingContent" class="h-3.5 w-3.5 animate-spin" />
+            <FolderOpen v-else class="h-3.5 w-3.5" />
+            {{ movingContent ? 'Memindahkan...' : 'Pindahkan' }}
+          </button>
+        </div>
+      </form>
+    </div>
 
     <div v-if="editorOpen" class="fixed inset-0 z-[80] flex items-center justify-center bg-ink/60 p-4" @click.self="!saving && (editorOpen = false)">
       <form class="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-xl border-2 border-ink bg-surface p-5 manga-shadow-lg" @submit.prevent="saveEditor">
@@ -522,13 +763,46 @@ async function deleteContent(content) {
           <label class="mt-3 block text-xs font-bold uppercase text-ink">Deskripsi<input v-model.trim="form.description" maxlength="500" class="mt-1 w-full rounded-lg border border-ink/25 bg-surface-container px-3 py-2.5 text-sm normal-case"></label>
         </template>
         <template v-else>
-          <label class="mt-4 block text-xs font-bold uppercase text-ink">Folder tujuan<select v-model="form.folderId" required class="mt-1 w-full rounded-lg border border-ink/25 bg-surface-container px-3 py-2.5 text-sm normal-case"><option v-for="folder in folders" :key="folder.folderId" :value="folder.folderId">{{ [...breadcrumbs.map(item => item.name), folder.name].join(' / ') }}</option></select></label>
+          <label class="mt-4 block text-xs font-bold uppercase text-ink">Folder tujuan
+            <SelectDropdown v-model="form.folderId" :options="editorFolderOptions" label="Folder tujuan materi" searchable />
+          </label>
           <label class="mt-3 block text-xs font-bold uppercase text-ink">Judul pelajaran<input v-model.trim="form.title" required maxlength="180" class="mt-1 w-full rounded-lg border border-ink/25 bg-surface-container px-3 py-2.5 text-sm normal-case"></label>
-          <label class="mt-3 block text-xs font-bold uppercase text-ink">Konten terstruktur (JSON)<textarea v-model="form.contentDataText" required rows="12" class="mt-1 w-full rounded-lg border border-ink/25 bg-surface-container px-3 py-2.5 font-mono text-xs normal-case"></textarea></label>
+          <div class="mt-3 flex items-center justify-between gap-2">
+            <label for="materi-json" class="text-xs font-bold uppercase text-ink">Konten terstruktur (JSON)</label>
+            <button type="button" class="inline-flex items-center gap-1.5 rounded-lg border border-ink/25 bg-surface-container px-2.5 py-1.5 text-xs font-bold text-ink hover:bg-manga-red-soft" @click="openEquationEditor">
+              <Sigma class="h-4 w-4 text-primary" /> Equation
+            </button>
+          </div>
+          <textarea id="materi-json" v-model="form.contentDataText" required rows="12" class="mt-1 w-full rounded-lg border border-ink/25 bg-surface-container px-3 py-2.5 font-mono text-xs normal-case"></textarea>
         </template>
         <p v-if="editorError" role="alert" class="mt-3 text-sm text-primary">{{ editorError }}</p>
         <button type="submit" :disabled="saving" class="mt-5 w-full rounded-lg border-2 border-ink bg-primary px-4 py-3 text-xs font-bold uppercase text-on-primary disabled:opacity-50">{{ saving ? 'Menyimpan...' : 'Simpan perubahan bersama' }}</button>
       </form>
+    </div>
+
+    <div v-if="equationOpen" class="fixed inset-0 z-[90] flex items-center justify-center bg-ink/60 p-4" @click.self="equationOpen = false">
+      <section role="dialog" aria-modal="true" aria-labelledby="equation-title" class="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-xl border-2 border-ink bg-surface p-5 manga-shadow-lg">
+        <div class="flex items-start justify-between gap-3">
+          <div><p class="text-[10px] font-bold uppercase tracking-widest text-primary">EDITOR PERSAMAAN</p><h2 id="equation-title" class="mt-1 font-bebas text-2xl text-ink">Equation</h2></div>
+          <button type="button" aria-label="Tutup editor equation" class="rounded p-1 text-ink-muted hover:bg-surface-container" @click="equationOpen = false"><X class="h-5 w-5" /></button>
+        </div>
+        <label class="mt-4 block text-xs font-bold uppercase text-ink">Mode persamaan
+          <SelectDropdown v-model="equationMode" :options="equationModeOptions" label="Mode persamaan" />
+        </label>
+        <label class="mt-3 block text-xs font-bold uppercase text-ink">Ekspresi LaTeX
+          <textarea v-model="equationValue" rows="4" spellcheck="false" placeholder="Contoh: x = \frac{D_x}{D}" class="mt-1 w-full rounded-lg border border-ink/25 bg-surface-container px-3 py-2.5 font-mono text-sm normal-case"></textarea>
+        </label>
+        <div class="mt-3 min-h-20 overflow-x-auto rounded-lg border border-ink/20 bg-white p-4">
+          <p class="text-[10px] font-bold uppercase tracking-wider text-ink-muted">Preview</p>
+          <div class="mt-2 text-center"><MathExpression v-if="equationValue.trim()" :value="equationValue" :display="equationMode === 'block'" /></div>
+          <p v-if="!equationValue.trim()" class="mt-2 text-sm text-ink-muted">Masukkan ekspresi untuk melihat preview.</p>
+        </div>
+        <p v-if="equationError" role="alert" class="mt-3 text-sm text-primary">{{ equationError }}</p>
+        <div class="mt-4 flex justify-end gap-2">
+          <button type="button" class="rounded-lg border border-ink/25 bg-surface-container px-4 py-2 text-xs font-bold uppercase" @click="equationOpen = false">Batal</button>
+          <button type="button" class="rounded-lg border-2 border-ink bg-primary px-4 py-2 text-xs font-bold uppercase text-on-primary" @click="insertEquation">Sisipkan</button>
+        </div>
+      </section>
     </div>
 
     <div v-if="aiGeneratorOpen" class="fixed inset-0 z-[80] flex items-center justify-center bg-ink/60 p-4" @click.self="!aiGenerating && (aiGeneratorOpen = false)">
@@ -538,12 +812,18 @@ async function deleteContent(content) {
           <button type="button" aria-label="Tutup generator AI" :disabled="aiGenerating" class="rounded p-1 text-ink-muted hover:bg-surface-container" @click="aiGeneratorOpen = false"><X class="h-5 w-5" /></button>
         </div>
         <label class="mt-5 block text-xs font-bold uppercase text-ink">Topik materi<input v-model.trim="aiTopic" required minlength="3" maxlength="120" placeholder="Contoh: Metode Cramer SPLDV" class="mt-1 w-full rounded-lg border-2 border-ink/25 bg-surface-container px-3 py-3 text-sm font-normal normal-case"></label>
-        <label class="mt-3 block text-xs font-bold uppercase text-ink">Simpan ke folder<select v-model="aiFolderId" required class="mt-1 w-full rounded-lg border-2 border-ink/25 bg-surface-container px-3 py-3 text-sm font-normal normal-case"><option v-for="folder in mathematicsFolders" :key="folder.folderId" :value="folder.folderId">{{ folderPath(folder.folderId) }}</option></select></label>
+        <label class="mt-3 block text-xs font-bold uppercase text-ink">Deskripsi spesifik <span class="font-normal normal-case text-ink-muted">(opsional)</span>
+          <textarea v-model.trim="aiDescription" maxlength="1000" rows="4" placeholder="Contoh: Fokus pada langkah menghitung determinan, sertakan contoh dengan bilangan sederhana, lalu 3 latihan tanpa kalkulator." class="mt-1 w-full resize-y rounded-lg border-2 border-ink/25 bg-surface-container px-3 py-3 text-sm font-normal normal-case"></textarea>
+        </label>
+        <p class="mt-1 text-right text-[11px] text-ink-muted">{{ aiDescription.length }}/1000 karakter</p>
+        <label class="mt-3 block text-xs font-bold uppercase text-ink">Simpan ke folder
+          <SelectDropdown v-model="aiFolderId" :options="mathematicsFolderOptions" label="Folder penyimpanan materi AI" searchable />
+        </label>
         <p class="mt-3 text-xs leading-relaxed text-ink-muted">Hasil AI perlu diperiksa. Materi hanya menjadi konten bersama setelah kamu menekan Approve.</p>
         <p v-if="aiError" role="alert" class="mt-3 text-sm text-primary">{{ aiError }}</p>
         <div class="mt-5 flex flex-wrap justify-end gap-2">
           <button type="button" :disabled="aiGenerating" class="rounded-lg border-2 border-ink bg-surface-container px-4 py-2.5 text-xs font-bold uppercase" @click="aiGeneratorOpen = false">Batal</button>
-          <button type="submit" :disabled="aiGenerating || !aiTopic.trim()" class="rounded-lg border-2 border-ink bg-primary px-4 py-2.5 text-xs font-bold uppercase text-on-primary disabled:opacity-50"><Sparkles class="mr-1 inline h-4 w-4" />{{ aiGenerating ? 'Menghasilkan...' : 'Generate preview' }}</button>
+          <button type="submit" :disabled="aiGenerating || !aiTopic.trim() || !aiFolderId" class="rounded-lg border-2 border-ink bg-primary px-4 py-2.5 text-xs font-bold uppercase text-on-primary disabled:opacity-50"><Sparkles class="mr-1 inline h-4 w-4" />{{ aiGenerating ? 'Menghasilkan...' : 'Generate preview' }}</button>
         </div>
       </form>
     </div>

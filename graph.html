@@ -1,0 +1,374 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ICHIGO — UTBK Knowledge Graph</title>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;700;800;900&display=swap" rel="stylesheet">
+<script src="https://cdn.tailwindcss.com/3.4.17"></script>
+<style>
+:root{--red:#E3262E;--ink:#111;--paper:#FBF8F2;color-scheme:light}
+html,body{height:100%;margin:0;overflow:hidden;background:var(--paper);font-family:'Archivo',system-ui,'Segoe UI',sans-serif;color:var(--ink);-webkit-tap-highlight-color:transparent}
+#stage{position:fixed;inset:0;touch-action:none;cursor:grab;background-color:var(--paper)}
+#stage:active{cursor:grabbing}
+#world{position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform}
+.edge{fill:none;stroke:var(--ink);stroke-width:3;stroke-linecap:round}
+.edge.act{stroke:var(--red);stroke-width:4.5}
+.edge.cross{stroke:#8f8777;stroke-width:2;stroke-dasharray:2 9}
+.edge.cross.act{stroke:var(--red)}
+.node{position:absolute;left:0;top:0;width:max-content;box-sizing:border-box;background:#fff;border:3px solid var(--ink);--sh:3px;box-shadow:var(--sh) var(--sh) 0 var(--ink);text-align:center;font-weight:800;line-height:1.15;cursor:pointer;user-select:none;-webkit-user-select:none;outline:none;transition:box-shadow .15s}
+.node:hover{box-shadow:calc(var(--sh) + 2px) calc(var(--sh) + 2px) 0 var(--ink)}
+.node.sel{box-shadow:var(--sh) var(--sh) 0 var(--red);outline:3px solid var(--red);outline-offset:3px}
+.node:focus-visible{outline:3px solid var(--red);outline-offset:3px}
+.l0{width:150px;height:150px;border-width:5px;--sh:8px;background:var(--red);color:#fff;border-radius:38px;display:flex;flex-direction:column;align-items:center;justify-content:center;overflow:visible}
+.l0::after{content:"";position:absolute;right:6px;bottom:6px;width:64px;height:64px;border-radius:0 0 30px 0;background:radial-gradient(rgba(255,255,255,.35) 1.6px,transparent 2px) 0 0/7px 7px;-webkit-mask:linear-gradient(135deg,transparent 35%,#000);mask:linear-gradient(135deg,transparent 35%,#000);pointer-events:none}
+.l0 small{font-size:10px;letter-spacing:.18em;font-weight:700}
+.l0 b{font-size:27px;font-weight:900;letter-spacing:.04em;margin-top:2px}
+.l1{max-width:158px;padding:10px 14px;font-size:14px;border-width:3.5px;--sh:5px;display:flex;align-items:center;gap:8px;text-align:left}
+.l1 .kj{flex:none;width:22px;height:22px;border-radius:50%;background:var(--red);color:#fff;border:2px solid var(--ink);display:grid;place-items:center;font-style:normal;font-size:11px;font-weight:900}
+.l2{max-width:140px;padding:8px 12px;font-size:12.5px;border-radius:12px;min-height:34px;display:grid;place-items:center}
+.l3{max-width:136px;padding:7px 12px;font-size:11.5px;border-width:2.5px;--sh:2px;border-radius:999px;background:#F6F2EA;min-height:32px;display:grid;place-items:center;font-weight:700}
+.xb,.sb{position:absolute;display:none;border-radius:50%;border:2px solid var(--ink);background:#fff;color:var(--ink);font-size:10px;font-weight:900;place-items:center;line-height:1}
+.xb{right:-11px;bottom:-11px;min-width:20px;height:20px;padding:0 4px;border-radius:999px}
+.xb::after{content:attr(data-c)}
+.node[data-x="1"] .xb{background:var(--ink);color:#fff}
+.node[data-x="1"] .xb::after{content:"−"}
+.node.hk .xb{display:grid}
+.sb{right:-9px;top:-9px;width:18px;height:18px}
+.node[data-st="1"] .sb{display:grid;background:linear-gradient(90deg,var(--red) 50%,#fff 50%)}
+.node[data-st="2"] .sb{display:grid;background:var(--ink);color:#fff}
+.node[data-st="2"] .sb::after{content:"✓"}
+.btn{border:3px solid var(--ink);background:#fff;box-shadow:3px 3px 0 var(--ink);border-radius:12px;font-weight:800;font-size:12px;padding:8px 12px;display:inline-flex;align-items:center;gap:6px;cursor:pointer;transition:transform .1s,box-shadow .1s}
+.btn:active{transform:translate(2px,2px);box-shadow:1px 1px 0 var(--ink)}
+.btn.red{background:var(--red);color:#fff}
+.btn.sq{width:38px;height:38px;padding:0;justify-content:center;font-size:18px}
+.chip{border:2.5px solid var(--ink);border-radius:999px;padding:3px 10px;font-weight:700;font-size:12px;background:#fff;box-shadow:2px 2px 0 var(--ink);cursor:pointer}
+.chip:active{transform:translate(1px,1px);box-shadow:1px 1px 0 var(--ink)}
+.chip.on{background:var(--ink);color:#fff}
+.ht{height:14px;border-bottom:3px solid var(--ink);background:radial-gradient(var(--red) 1.4px,transparent 1.7px) 0 0/6px 6px}
+#P{position:fixed;left:0;right:0;bottom:0;z-index:30;max-height:46vh;overflow:auto;background:#fff;border:3px solid var(--ink);border-bottom:0;border-radius:22px 22px 0 0;box-shadow:0 -5px 0 var(--red);transform:translateY(110%);transition:transform .35s cubic-bezier(.2,.8,.2,1);padding-bottom:env(safe-area-inset-bottom,0px)}
+#P[data-open="1"]{transform:none}
+@media(min-width:768px){#P{left:20px;right:auto;bottom:20px;width:380px;border-bottom:3px solid var(--ink);border-radius:20px;box-shadow:6px 6px 0 var(--ink);max-height:72vh;transform:translateY(140%)}}
+@media(prefers-reduced-motion:reduce){#P{transition:none}.node{transition:none}}
+</style>
+</head>
+<body>
+<div id="stage"><div id="world"><svg id="eg" width="1" height="1" style="position:absolute;left:0;top:0;overflow:visible"></svg></div></div>
+
+<div class="fixed left-3 z-20 pointer-events-none" style="top:calc(env(safe-area-inset-top,0px) + 12px)">
+  <div class="inline-flex items-center gap-2 bg-black text-white rounded-lg px-2.5 py-1.5 text-[10px] font-extrabold tracking-widest" style="box-shadow:3px 3px 0 var(--red)">
+    <span class="text-sm leading-none">知識</span><span>UTBK-SNBT<br>KNOWLEDGE GRAPH</span>
+  </div>
+  <p id="hint" class="mt-2 text-[11px] font-bold text-neutral-500 max-w-[130px] leading-snug">Seret · cubit · ketuk node; badge + membuka konsep detail</p>
+</div>
+
+<div class="fixed right-3 z-20 flex flex-col items-end gap-2" style="top:calc(env(safe-area-inset-top,0px) + 12px)">
+  <button id="bc" class="btn red" aria-label="Back to Center">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><circle cx="12" cy="12" r="3.5"/><circle cx="12" cy="12" r="8.5"/><path d="M12 1v4M12 19v4M1 12h4M19 12h4"/></svg>
+    Back to Center
+  </button>
+  <div class="flex items-center gap-1.5">
+    <button id="zo" class="btn sq" aria-label="Zoom out">−</button>
+    <span id="zl" class="min-w-[46px] text-center text-xs font-extrabold bg-white border-[3px] border-black rounded-lg py-2">100%</span>
+    <button id="zi" class="btn sq" aria-label="Zoom in">+</button>
+  </div>
+</div>
+
+<aside id="P" data-open="0" aria-live="polite"></aside>
+
+<script>
+(()=>{
+const $=s=>document.querySelector(s),NS='http://www.w3.org/2000/svg';
+const RM=matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/* ---------- Data (illustratif, bukan silabus resmi) ---------- */
+/* Level 1-4 (ICHIGO, kategori, subjek, topik) tampil sejak awal; konsep (level 5+) dibuka lewat badge +/− */
+const D=['ICHIGO','Seluruh semesta pengetahuan UTBK-SNBT. Semua kategori dan topik utama sudah terbuka; ketuk badge + untuk melihat konsep detail.',[
+['Fundamental','Fondasi hitung, aljabar, dan himpunan yang dipakai di hampir semua subtes.',[
+ ['Operasi Bilangan','',[['Bilangan Bulat'],['Pecahan','',[['Operasi Pecahan'],['Pecahan Senilai']]],['Persen dan Rasio']]],
+ ['Aljabar Dasar','',[['Bentuk Aljabar'],['Eksponen dan Akar'],['Faktorisasi']]],
+ ['Logika Himpunan','',[['Himpunan'],['Diagram Venn']]]]],
+['Penalaran Umum','Kemampuan bernalar logis, analitik, dan induktif.',[
+ ['Penalaran Logis','',[['Silogisme','',[['Silogisme Kategorik']]],['Implikasi'],['Negasi']]],
+ ['Penalaran Analitik','',[['Pola dan Urutan'],['Penjadwalan'],['Kesimpulan']]],
+ ['Penalaran Induktif','',[['Analogi'],['Generalisasi']]]]],
+['Pengetahuan dan Pemahaman Umum','Wawasan sains, sosial, dan pemahaman kosakata umum.',[
+ ['Sains Umum','',[['Biologi Dasar'],['Fisika Dasar'],['Kimia Dasar']]],
+ ['Ilmu Sosial','',[['Sejarah Indonesia'],['Geografi'],['Ekonomi Dasar']]],
+ ['Kosakata','',[['Kosakata Baku'],['Makna Kata']]]]],
+['Pemahaman Bacaan dan Menulis','Memahami isi teks dan menulis sesuai kaidah.',[
+ ['Struktur Bacaan','',[['Gagasan Utama'],['Kalimat Topik'],['Simpulan Bacaan']]],
+ ['Kaidah Menulis','',[['Ejaan'],['Kalimat Efektif'],['Tanda Baca']]],
+ ['Koherensi Paragraf','',[['Kata Penghubung'],['Paragraf Padu']]]]],
+['Pengetahuan Kuantitatif','Penalaran angka, pola, dan data.',[
+ ['Aritmetika','',[['Barisan dan Deret'],['Perbandingan'],['Aritmetika Sosial']]],
+ ['Statistika Dasar','',[['Rata-rata'],['Median dan Modus'],['Peluang Dasar']]],
+ ['Estimasi','',[['Pembulatan'],['Perkiraan']]]]],
+['Literasi Bahasa Indonesia','Menelaah teks sastra dan nonfiksi berbahasa Indonesia.',[
+ ['Teks Sastra','',[['Puisi'],['Cerpen'],['Novel']]],
+ ['Teks Nonfiksi','',[['Teks Eksposisi'],['Teks Argumentasi'],['Berita']]],
+ ['Analisis Teks','',[['Tema dan Amanat'],['Gaya Bahasa']]]]],
+['Literasi Bahasa Inggris','Reading comprehension dan vocabulary dalam bahasa Inggris.',[
+ ['Reading','',[['Main Idea'],['Inference'],["Author's Purpose"]]],
+ ['Vocabulary','',[['Synonym'],['Context Clues'],['Word Forms']]],
+ ['Grammar in Context','',[['Tenses'],['Conditionals']]]]],
+['Penalaran Matematika','Menerapkan konsep matematika pada masalah kontekstual.',[
+ ['Aljabar','',[['Persamaan Linear'],['Persamaan Kuadrat','',[['Rumus ABC'],['Faktorisasi Kuadrat']]],['Pertidaksamaan']]],
+ ['Geometri','',[['Bangun Datar','',[['Luas dan Keliling'],['Sudut']]],['Bangun Ruang'],['Teorema Pythagoras','',[['Segitiga Siku-Siku','',[['Tripel Pythagoras']]]]]]],
+ ['Statistika','',[['Mean'],['Median'],['Modus']]],
+ ['Fungsi','',[['Fungsi Linear'],['Fungsi Kuadrat']]]]]
+]];
+const X=[['Pecahan','Perbandingan'],['Persamaan Linear','Fungsi Linear'],['Pola dan Urutan','Barisan dan Deret'],['Gagasan Utama','Main Idea'],['Rata-rata','Mean'],['Teks Argumentasi','Silogisme'],['Persen dan Rasio','Aritmetika Sosial'],['Median dan Modus','Median']];
+const ST={'Pecahan':2,'Bilangan Bulat':2,'Operasi Pecahan':1,'Persamaan Linear':1,'Silogisme':1};
+const KJ='一二三四五六七八'.split('');
+const FILL=[['#fff','#111'],['#111','#fff'],['#FFD9D6','#111'],['#E8E4DB','#111'],['#fff','#111'],['#111','#fff'],['#FFD9D6','#111'],['#E8E4DB','#111']];
+const RAD=['18px','28px','10px','22px'];
+const STL=['Belum mulai','Sedang dipelajari','Selesai'];
+
+/* ---------- Model ---------- */
+const nodes=[],by={};
+function mk(d,p,l,top){
+  const n={name:d[0],desc:d[1]||'',lvl:l,p,kids:[],x:0,y:0,tx:0,ty:0,s:0,ts:0,exp:l==0,placed:false,w:0,h:0,st:ST[d[0]]||0,top:top??-1,i:nodes.length};
+  nodes.push(n);by[n.name]=n;
+  (d[2]||[]).forEach((c,j)=>n.kids.push(mk(c,n,l+1,l==0?j:top)));
+  return n;
+}
+const root=mk(D,null,0);
+const cross=X.map(([a,b])=>({a:by[a],b:by[b]}));
+const vis=n=>!n.p||(n.p.exp&&vis(n.p));
+const sync=()=>nodes.forEach(n=>n.ts=vis(n)?1:0);
+
+/* ---------- DOM ---------- */
+const stage=$('#stage'),world=$('#world'),eg=$('#eg'),P=$('#P');
+const mkp=cls=>{const p=document.createElementNS(NS,'path');p.setAttribute('class',cls);eg.appendChild(p);return p};
+nodes.forEach(n=>{
+  const e=document.createElement('div');
+  e.className='node l'+Math.min(n.lvl,3);e.dataset.i=n.i;e.tabIndex=0;e.setAttribute('role','button');e.setAttribute('aria-label',n.name);
+  let h='';
+  if(n.lvl==0)h='<small>いちご · UTBK</small><b>ICHIGO</b>';
+  else if(n.lvl==1){h=`<i class="kj">${KJ[n.top]}</i><span>${n.name}</span>`;const f=FILL[n.top];e.style.background=f[0];e.style.color=f[1];e.style.borderRadius=RAD[n.top%4]}
+  else h=`<span>${n.name}</span>`;
+  if(n.kids.length&&n.lvl>0){h+=`<span class="xb" data-c="+${n.kids.length}"></span>`;e.classList.add('hk')}
+  h+='<span class="sb"></span>';
+  e.innerHTML=h;e.style.visibility='hidden';world.appendChild(e);n.el=e;
+  if(n.p)n.edge=mkp('edge');
+});
+cross.forEach(c=>c.el=mkp('edge cross'));
+
+/* ---------- Viewport ---------- */
+let W=innerWidth,H=innerHeight;const v={x:0,y:0,k:1};
+const clampK=k=>Math.min(2.5,Math.max(.25,k));
+function apply(){
+  world.style.transform=`translate(${v.x}px,${v.y}px) scale(${v.k})`;
+  const g=28*v.k,r=Math.max(.7,1.3*v.k);
+  stage.style.backgroundImage=`radial-gradient(circle,#c4bcad ${r}px,transparent ${r+.7}px)`;
+  stage.style.backgroundSize=`${g}px ${g}px`;
+  stage.style.backgroundPosition=`${v.x}px ${v.y}px`;
+  $('#zl').textContent=Math.round(v.k*100)+'%';
+}
+function zoomAt(cx,cy,f){const nk=clampK(v.k*f),r=nk/v.k;v.x=cx-(cx-v.x)*r;v.y=cy-(cy-v.y)*r;v.k=nk;apply()}
+let vt=0;
+function animateView(t,d=550){
+  cancelAnimationFrame(vt);
+  if(RM){Object.assign(v,t);apply();return}
+  const f={...v},t0=performance.now();
+  const s=now=>{let p=Math.min(1,(now-t0)/d);p=1-Math.pow(1-p,3);
+    v.x=f.x+(t.x-f.x)*p;v.y=f.y+(t.y-f.y)*p;v.k=f.k*Math.pow(t.k/f.k,p);apply();
+    if(p<1)vt=requestAnimationFrame(s)};
+  vt=requestAnimationFrame(s);
+}
+const sheetH=()=>W<768&&P.dataset.open=='1'?P.offsetHeight:0;
+function fitView(){
+  let mx=1,my=1;
+  nodes.forEach(n=>{if(n.lvl==1){mx=Math.max(mx,Math.abs(n.tx)+n.w/2+12);my=Math.max(my,Math.abs(n.ty)+n.h/2+12)}});
+  const k=Math.max(.62,Math.min((W-16)/(2*mx),(H-190)/(2*my))*.98);
+  return{k:Math.min(k,1),x:W/2,y:(H-sheetH())/2+(W<768?24:0)};
+}
+function focus(n){
+  const k=Math.max(v.k,.8),cy=(H-sheetH())/2+(W<768?30:0);
+  animateView({k,x:W/2-n.tx*k,y:cy-n.ty*k});
+}
+
+/* ---------- Layout ---------- */
+function relax(list){
+  const obs=nodes.filter(m=>m.placed&&vis(m)),G=18;
+  for(let it=0;it<160;it++){
+    let moved=false;
+    for(const a of list)for(const b of obs){
+      if(a===b)continue;
+      const dx=a.tx-b.tx,dy=a.ty-b.ty;
+      const ox=(a.w+b.w)/2+G-Math.abs(dx),oy=(a.h+b.h)/2+G-Math.abs(dy);
+      if(ox>0&&oy>0){
+        const both=list.includes(b),f=both?.5:1;moved=true;
+        if(ox<oy){const s=dx==0?(a.i%2?1:-1):Math.sign(dx);a.tx+=s*ox*f;if(both)b.tx-=s*ox*f}
+        else{const s=dy==0?(a.i%2?1:-1):Math.sign(dy);a.ty+=s*oy*f;if(both)b.ty-=s*oy*f}
+      }
+    }
+    if(!moved)break;
+  }
+}
+const ext=(n,a)=>n.w/2*Math.abs(Math.cos(a))+n.h/2*Math.abs(Math.sin(a));
+function place(n){
+  n.exp=true;
+  const fresh=n.kids.filter(c=>!c.placed);
+  if(fresh.length){
+    const base=n.lvl==1?Math.atan2(n.ty,n.tx):Math.atan2(n.ty-n.p.ty,n.tx-n.p.tx),m=n.kids.length,span=Math.min(Math.PI*.85,m*.62);
+    n.kids.forEach((c,i)=>{
+      if(c.placed)return;
+      const a=m>1?base+(i-(m-1)/2)*span/(m-1):base,d=ext(n,a)+ext(c,a)+(n.lvl==1?95:72);
+      c.x=n.x;c.y=n.y;c.tx=n.tx+Math.cos(a)*d;c.ty=n.ty+Math.sin(a)*d;c.placed=true;
+    });
+  }
+  return fresh;
+}
+function expand(n){relax(place(n));sync()}
+function collapse(n){n.exp=false;sync();if(sel&&!vis(sel))select(n,false)}
+const toggle=n=>n.exp?collapse(n):expand(n);
+function reveal(n){const ch=[];for(let p=n.p;p;p=p.p)ch.unshift(p);ch.forEach(p=>{if(!p.exp)expand(p)})}
+
+function init(){
+  nodes.forEach(n=>{n.w=n.el.offsetWidth;n.h=n.el.offsetHeight});
+  const port=W<H,R=[300,340,310,350,305,345,315,335],J=[-8,6,-5,9,-7,5,-9,7];
+  root.placed=true;
+  const prim=root.kids;
+  prim.forEach((n,j)=>{
+    const a=(-90+j*45+J[j])*Math.PI/180,r=R[j];
+    n.tx=Math.cos(a)*r*(port?.62:1.15);n.ty=Math.sin(a)*r*(port?1.22:.92);n.placed=true;
+  });
+  relax(prim);
+  let lv=prim; // buka level subjek lalu topik untuk semua kategori sekaligus
+  for(let d=0;d<2;d++){const fr=lv.flatMap(n=>place(n));relax(fr);lv=fr}
+  sync();
+  root.x=root.tx=0;root.y=root.ty=0;
+  Object.assign(v,fitView());apply();kick();
+}
+
+/* ---------- Render loop ---------- */
+let sel=null,rel=null,anc=null,running=false;
+const eps=(a,b)=>{const d=b-a;return Math.abs(d)<.4?b:a+d*(RM?1:.18)};
+const curve=(a,b,o)=>{const dx=b.x-a.x,dy=b.y-a.y,l=Math.hypot(dx,dy)||1;return`M${a.x} ${a.y}Q${(a.x+b.x)/2-dy*o} ${(a.y+b.y)/2+dx*o} ${b.x} ${b.y}`};
+function render(){
+  let mv=false;
+  for(const n of nodes){
+    const ox=n.x,oy=n.y,os=n.s;
+    n.x=eps(n.x,n.tx);n.y=eps(n.y,n.ty);
+    n.s=Math.abs(n.ts-n.s)<.02?n.ts:n.s+(n.ts-n.s)*(RM?1:.2);
+    if(n.x!=n.tx||n.y!=n.ty||n.s!=n.ts)mv=true;
+    const e=n.el,dim=sel&&rel&&!rel.has(n)?.4:1;
+    e.style.visibility=n.s<.02?'hidden':'visible';
+    e.style.pointerEvents=n.ts?'auto':'none';
+    e.style.opacity=n.s*dim;
+    e.style.transform=`translate(${n.x}px,${n.y}px) translate(-50%,-50%) scale(${.35+.65*n.s})`;
+    e.dataset.st=n.st;e.dataset.x=n.exp?1:0;
+    e.classList.toggle('sel',n===sel);
+  }
+  for(const n of nodes){
+    if(!n.edge)continue;
+    const a=Math.min(n.s,n.p.s),act=sel&&(n===sel||n.p===sel||anc.has(n));
+    n.edge.setAttribute('d',curve(n.p,n,.14*(n.i%2?1:-1)));
+    n.edge.style.opacity=a<.02?0:a*(sel&&!act?.28:1);
+    n.edge.classList.toggle('act',!!act);
+  }
+  for(const c of cross){
+    const a=Math.min(c.a.s,c.b.s),act=sel&&(c.a===sel||c.b===sel);
+    c.el.setAttribute('d',curve(c.a,c.b,.3));
+    c.el.style.opacity=a<.02?0:a*(sel&&!act?.2:.95);
+    c.el.classList.toggle('act',!!act);
+  }
+  return mv;
+}
+function loop(){if(render())requestAnimationFrame(loop);else running=false}
+function kick(){if(!running){running=true;requestAnimationFrame(loop)}}
+
+/* ---------- Selection & panel ---------- */
+function calc(){
+  anc=new Set();for(let p=sel.p;p;p=p.p)anc.add(p);
+  rel=new Set([sel,...anc,...sel.kids]);
+  cross.forEach(c=>{if(c.a===sel)rel.add(c.b);if(c.b===sel)rel.add(c.a)});
+}
+const topOf=n=>{while(n.lvl>1)n=n.p;return n};
+const partners=n=>cross.filter(c=>c.a===n||c.b===n).map(c=>c.a===n?c.b:c.a);
+function select(n,f=true){sel=n;calc();panel();if(f)focus(n);kick()}
+function deselect(){sel=null;rel=anc=null;panel();kick()}
+function panel(){
+  const n=sel;
+  if(!n){P.dataset.open=0;return}
+  const cat=n.lvl==0?'Pusat':n.lvl==1?'Kategori utama':topOf(n).name,
+        desc=n.desc||(n.lvl==0?'':`Bagian dari ${n.p.name}.`)+(n.kids.length?` Terdiri dari ${n.kids.length} sub-topik.`:' Konsep spesifik.'),
+        rl=partners(n);
+  P.innerHTML=`<div class="ht"></div><div class="px-4 pt-3 pb-4">
+  <div class="flex items-start justify-between gap-3">
+    <div><p class="text-[10px] font-extrabold tracking-widest text-[var(--red)] uppercase">LV ${n.lvl+1} · ${cat}</p>
+    <h2 class="text-xl font-black leading-tight mt-0.5">${n.name}</h2></div>
+    <button class="btn sq shrink-0" data-close aria-label="Tutup panel" style="width:34px;height:34px;font-size:14px">✕</button>
+  </div>
+  <p class="text-sm font-medium text-neutral-700 mt-1.5 leading-snug">${desc}</p>
+  ${n.lvl?`<div class="flex flex-wrap gap-1.5 mt-3">${STL.map((t,i)=>`<button class="chip ${n.st==i?'on':''}" data-st="${i}">${t}</button>`).join('')}</div>`:''}
+  ${n.kids.length?`<p class="text-[10px] font-extrabold tracking-widest mt-3 mb-1.5">SUBTOPIK</p><div class="flex flex-wrap gap-1.5">${n.kids.map(k=>`<button class="chip" data-go="${k.i}">${k.name}</button>`).join('')}</div>`:''}
+  ${rl.length?`<p class="text-[10px] font-extrabold tracking-widest mt-3 mb-1.5">TERKAIT ⇢</p><div class="flex flex-wrap gap-1.5">${rl.map(k=>`<button class="chip" data-go="${k.i}" style="border-style:dashed">${k.name}</button>`).join('')}</div>`:''}
+  ${n.kids.length&&n.lvl?`<button class="btn mt-3 ${n.exp?'':'red'}" data-tg>${n.exp?'Tutup cabang':'Buka cabang'}</button>`:''}
+  </div>`;
+  P.dataset.open=1;
+}
+P.addEventListener('click',e=>{
+  const t=e.target.closest('button');if(!t||!sel)return;
+  if(t.dataset.close!==undefined)return deselect();
+  if(t.dataset.st!==undefined){sel.st=+t.dataset.st;panel();return kick()}
+  if(t.dataset.go!==undefined){const n=nodes[+t.dataset.go];reveal(n);return select(n)}
+  if(t.dataset.tg!==undefined){toggle(sel);panel();kick();setTimeout(()=>focus(sel),0)}
+});
+function tap(n,badge){
+  if(badge&&n.kids.length&&n.lvl){toggle(n);select(n,false);return}
+  if(n.kids.length&&!n.exp&&n.lvl)expand(n);
+  select(n);
+}
+
+/* ---------- Input ---------- */
+const ptr=new Map();let drag=null,pinch=null;
+const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+stage.addEventListener('pointerdown',e=>{
+  cancelAnimationFrame(vt);$('#hint').style.display='none';
+  stage.setPointerCapture(e.pointerId);ptr.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  if(ptr.size==1)drag={sx:e.clientX,sy:e.clientY,vx:v.x,vy:v.y,moved:0,t:e.target};
+  else if(ptr.size==2){if(drag)drag.moved=99;const[a,b]=[...ptr.values()];pinch={d:dist(a,b),k:v.k}}
+});
+stage.addEventListener('pointermove',e=>{
+  if(!ptr.has(e.pointerId))return;
+  ptr.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  if(ptr.size==2&&pinch){
+    const[a,b]=[...ptr.values()],nk=clampK(pinch.k*dist(a,b)/pinch.d);
+    zoomAt((a.x+b.x)/2,(a.y+b.y)/2,nk/v.k);
+  }else if(drag&&ptr.size==1){
+    const dx=e.clientX-drag.sx,dy=e.clientY-drag.sy;
+    drag.moved=Math.max(drag.moved,Math.hypot(dx,dy));
+    if(drag.moved>6){v.x=drag.vx+dx;v.y=drag.vy+dy;apply()}
+  }
+});
+const up=e=>{
+  if(!ptr.has(e.pointerId))return;
+  if(e.type=='pointerup'&&ptr.size==1&&drag&&drag.moved<=6){
+    const el=drag.t.closest&&drag.t.closest('.node');
+    if(el)tap(nodes[+el.dataset.i],!!drag.t.closest('.xb'));
+    else if(sel)deselect();
+  }
+  ptr.delete(e.pointerId);
+  if(ptr.size<2)pinch=null;
+  if(ptr.size==0)drag=null;
+  else if(ptr.size==1){const p=[...ptr.values()][0];drag={sx:p.x,sy:p.y,vx:v.x,vy:v.y,moved:99,t:stage}}
+};
+stage.addEventListener('pointerup',up);stage.addEventListener('pointercancel',up);
+stage.addEventListener('wheel',e=>{e.preventDefault();cancelAnimationFrame(vt);zoomAt(e.clientX,e.clientY,Math.exp(-e.deltaY*(e.ctrlKey?.01:.0015)))},{passive:false});
+world.addEventListener('keydown',e=>{
+  if((e.key=='Enter'||e.key==' ')&&e.target.classList.contains('node')){e.preventDefault();tap(nodes[+e.target.dataset.i])}
+});
+addEventListener('keydown',e=>{if(e.key=='Escape'&&sel)deselect()});
+$('#zi').onclick=()=>animateView({k:clampK(v.k*1.3),x:W/2-(W/2-v.x)*1.3,y:H/2-(H/2-v.y)*1.3},250);
+$('#zo').onclick=()=>animateView({k:clampK(v.k/1.3),x:W/2-(W/2-v.x)/1.3,y:H/2-(H/2-v.y)/1.3},250);
+$('#bc').onclick=()=>animateView(fitView(),650); // viewport only: graph state is untouched
+addEventListener('resize',()=>{W=innerWidth;H=innerHeight;apply()});
+
+(document.fonts&&document.fonts.ready?document.fonts.ready:Promise.resolve()).then(init);
+})();
+</script>
+</body>
+</html>

@@ -1,6 +1,6 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { BookOpen, Calculator, Ellipsis, FolderOpen, GitBranch, Languages } from '@lucide/vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { BookOpen, Calculator, Ellipsis, FolderOpen, GitBranch, Languages, PenLine } from '@lucide/vue'
 
 const props = defineProps({
   placement: { type: String, default: 'bottom' },
@@ -16,7 +16,9 @@ const isActive = computed(() => isRouteActive('/kalkulator') ||
   isRouteActive('/data') ||
   isRouteActive('/vocabularies') ||
   isRouteActive('/kata-baku') ||
-  isRouteActive('/knowledge-graph'))
+  isRouteActive('/knowledge-graph') ||
+  isRouteActive('/question-library') ||
+  isRouteActive('/whiteboard'))
 const menuPosition = computed(() => props.placement === 'top'
   ? 'bottom-full right-0 mb-2'
   : 'right-0 top-full mt-2')
@@ -28,8 +30,29 @@ function closeOnOutsideClick(event) {
 function closeOnEscape(event) {
   if (event.key === 'Escape' && isOpen.value) {
     isOpen.value = false
+    root.value?.querySelector('button[aria-haspopup="menu"]')?.focus()
   }
 }
+
+function handleMenuKeydown(event) {
+  const items = [...(root.value?.querySelectorAll('[role="menuitem"]') || [])]
+  if (!items.length) return
+  const currentIndex = items.indexOf(document.activeElement)
+  let nextIndex = currentIndex
+  if (event.key === 'ArrowDown') nextIndex = (currentIndex + 1 + items.length) % items.length
+  else if (event.key === 'ArrowUp') nextIndex = (currentIndex - 1 + items.length) % items.length
+  else if (event.key === 'Home') nextIndex = 0
+  else if (event.key === 'End') nextIndex = items.length - 1
+  else return
+  event.preventDefault()
+  items[nextIndex]?.focus()
+}
+
+watch(isOpen, async (value) => {
+  if (!value) return
+  await nextTick()
+  root.value?.querySelector('[role="menuitem"]')?.focus()
+})
 
 watch(() => route.fullPath, () => {
   isOpen.value = false
@@ -76,6 +99,7 @@ onBeforeUnmount(() => {
         aria-label="Menu lainnya"
         :class="menuPosition"
         class="absolute z-[60] min-w-max rounded-xl border-2 border-ink bg-surface p-1.5 shadow-[3px_4px_0_rgba(23,23,23,.22)]"
+        @keydown="handleMenuKeydown"
       >
         <NuxtLink
           to="/data"
@@ -131,6 +155,28 @@ onBeforeUnmount(() => {
         >
           <GitBranch class="h-4 w-4 text-primary" />
           Knowledge Graph
+        </NuxtLink>
+        <NuxtLink
+          to="/question-library"
+          role="menuitem"
+          :aria-current="isRouteActive('/question-library') ? 'page' : undefined"
+          :class="isRouteActive('/question-library') ? 'bg-manga-red-soft text-manga-red-dark' : 'text-ink hover:bg-manga-red-soft'"
+          class="flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-sm font-bold transition-colors focus-visible:bg-manga-red-soft focus-visible:outline-none"
+          @click="isOpen = false"
+        >
+          <BookOpen class="h-4 w-4 text-primary" />
+          Daftar Soal dan Pembahasan
+        </NuxtLink>
+        <NuxtLink
+          to="/whiteboard"
+          role="menuitem"
+          :aria-current="isRouteActive('/whiteboard') ? 'page' : undefined"
+          :class="isRouteActive('/whiteboard') ? 'bg-manga-red-soft text-manga-red-dark' : 'text-ink hover:bg-manga-red-soft'"
+          class="flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-sm font-bold transition-colors focus-visible:bg-manga-red-soft focus-visible:outline-none"
+          @click="isOpen = false"
+        >
+          <PenLine class="h-4 w-4 text-primary" />
+          Whiteboard
         </NuxtLink>
       </div>
     </Transition>

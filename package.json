@@ -14,6 +14,10 @@
     "typecheck": "nuxt typecheck",
     "test": "tsx scripts/test-vocabulary-enrichment.ts && tsx scripts/test-score-analysis.ts",
     "test:auth": "tsx scripts/test-authentication.ts",
+    "test:checkpoint": "tsx scripts/test-concept-checkpoint.ts && tsx scripts/test-checkpoint-api.ts",
+    "test:knowledge-graph": "tsx scripts/test-knowledge-graph.ts",
+    "test:materi-equations": "tsx scripts/test-materi-equations.ts",
+    "test:whiteboard": "tsx scripts/test-whiteboard.ts",
     "test:materi": "tsx scripts/test-materi-unit.ts && tsx scripts/test-materi-integration.ts",
     "test:kata-baku": "tsx scripts/test-kata-baku-unit.ts",
     "db:generate": "drizzle-kit generate",
@@ -35,6 +39,7 @@
     "exceljs": "^4.4.0",
     "jspdf": "^4.2.1",
     "jspdf-autotable": "^5.0.9",
+    "katex": "^0.19.1",
     "pg": "^8.23.1"
   },
   "devDependencies": {

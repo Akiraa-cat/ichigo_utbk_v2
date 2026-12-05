@@ -10,7 +10,7 @@ const emptyChoice = () => ({ institutionId: null, institutionName: '', programId
 const SUBTEST_CODES = ['PU', 'PPU', 'PBM', 'PK', 'LBI', 'LBE', 'PM']
 const router = useRouter()
 const { clearSession, refreshSession } = useAuthSession()
-const { resetData } = useApp()
+const { resetData, settings } = useApp()
 const profile = ref({
   name: '',
   fullName: '',
@@ -99,6 +99,10 @@ async function saveProfile() {
   errorMessage.value = ''
   try {
     await $fetch('/api/profile', { method: 'PUT', body })
+    settings.value = {
+      ...settings.value,
+      focusSubtests: [...profile.value.targetSubtests],
+    }
     initialChoices.value = {
       choice1: { ...profile.value.choice1 },
       choice2: { ...profile.value.choice2 },

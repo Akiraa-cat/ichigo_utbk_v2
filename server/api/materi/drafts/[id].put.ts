@@ -24,9 +24,11 @@ export default defineEventHandler(async (event) => {
   if (!draft) throw createError({ statusCode: 404, statusMessage: 'Draf tidak ditemukan.' })
 
   const revised = await generateMateriLesson(draft.topic, {
-    title: draft.title,
-    contentData: parseMateriContentData(draft.contentData),
-    instructions: body.instructions.trim(),
+    revision: {
+      title: draft.title,
+      contentData: parseMateriContentData(draft.contentData),
+      instructions: body.instructions.trim(),
+    },
   })
   const [updated] = await db.update(materiDrafts).set({
     ...revised,

@@ -211,7 +211,7 @@ const todaySchedule = computed(() => schedules.value[todayIso.value]?.activities
                   class="min-w-0"
                   :style="{ flex: `0 0 ${100 / targetChoices.length}%` }"
                 >
-                  <div class="min-h-[210px]">
+                  <div>
                     <div class="flex items-center justify-between">
                       <span class="text-[10px] text-ink-muted uppercase font-bold tracking-wider">PILIHAN {{ index + 1 }}</span>
                       <div class="flex items-center gap-1">
@@ -247,7 +247,7 @@ const todaySchedule = computed(() => schedules.value[todayIso.value]?.activities
                   </div>
                 </section>
               </div>
-              <div v-else class="min-h-[210px]">
+              <div v-else>
                 <div class="flex items-center justify-between">
                   <span class="text-[10px] text-ink-muted uppercase font-bold tracking-wider">PILIHAN 1</span>
                   <GraduationCap class="w-4 h-4 text-secondary" />
@@ -262,26 +262,28 @@ const todaySchedule = computed(() => schedules.value[todayIso.value]?.activities
             </div>
           </div>
 
-          <div class="bg-surface rounded-xl p-3.5 border-2 border-ink manga-shadow-sm flex flex-col justify-between">
-            <div>
+          <div class="bg-surface rounded-xl p-3.5 border-2 border-ink manga-shadow-sm flex items-center">
+              <div class="w-full">
               <div class="flex items-center justify-between">
                 <span class="text-[10px] text-ink-muted uppercase font-bold tracking-wider">FOKUS UTAMA</span>
                 <Bolt class="w-4 h-4 text-primary" />
               </div>
-              <div class="flex items-center flex-wrap gap-1.5 mt-1.5">
-                <span v-for="code in settings.focusSubtests" :key="code" class="px-2 py-0.5 bg-manga-red-soft text-manga-red-dark font-bebas text-[15px] rounded leading-none border border-primary/20">{{ code }}</span>
+                <div v-if="settings.focusSubtests.length" class="mt-1.5 grid grid-cols-2 gap-1.5" role="list" aria-label="Subtes fokus">
+                  <span
+                    v-for="(code, index) in settings.focusSubtests"
+                    :key="code"
+                    role="listitem"
+                    :aria-label="`Subtes ${code}`"
+                    class="flex min-h-9 items-center justify-center rounded-md border border-primary/20 bg-manga-red-soft px-2 py-1 font-bebas text-lg leading-none text-manga-red-dark"
+                    :class="settings.focusSubtests.length % 2 === 1 && index === settings.focusSubtests.length - 1 ? 'col-span-2' : ''"
+                  >
+                    {{ code }}
+                  </span>
+                </div>
+                <p v-else class="mt-2 text-xs text-ink-muted">Belum ada subtes yang dipilih.</p>
               </div>
             </div>
-            <div class="mt-2.5 pt-2 border-t border-ink/10 flex items-center justify-between">
-              <span class="text-[10px] text-ink-muted font-bold">STATUS DRILL</span>
-              <span v-if="settings.focusSubtests.length" class="text-[11px] text-tertiary font-bold flex items-center gap-1">
-                <span class="w-1.5 h-1.5 rounded-full bg-tertiary animate-pulse" />
-                AKTIF
-              </span>
-              <span v-else class="text-[11px] text-ink-muted font-bold">BELUM DIATUR</span>
-            </div>
           </div>
-        </div>
 
         <!-- Study Duration Strip Panel -->
         <div class="bg-surface rounded-xl p-3.5 border-2 border-ink manga-shadow-sm flex items-center justify-between gap-3">

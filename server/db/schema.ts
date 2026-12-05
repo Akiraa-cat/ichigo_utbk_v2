@@ -443,6 +443,78 @@ export const materiDrafts = pgTable('materi_drafts', {
   ),
 ])
 
+export const conceptCheckpointAttempts = pgTable('concept_checkpoint_attempts', {
+  attemptId: text('attempt_id').primaryKey(),
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade', onUpdate: 'cascade' }),
+  nodeId: text('node_id'),
+  contentId: text('content_id').references(() => materiContents.contentId, { onDelete: 'cascade', onUpdate: 'cascade' }),
+  provider: text('provider'),
+  model: text('model'),
+  questions: jsonb('questions').notNull(),
+  responses: jsonb('responses').notNull().default([]),
+  correctCount: integer('correct_count').notNull().default(0),
+  totalQuestions: integer('total_questions').notNull(),
+  accuracy: real('accuracy'),
+  difficultyScores: jsonb('difficulty_scores').notNull().default({}),
+  status: text('status').notNull().default('in_progress'),
+  masteryStatusAfter: text('mastery_status_after'),
+  createdAt: createdAt(),
+  completedAt: timestamp('completed_at', { withTimezone: true, mode: 'date' }),
+}, table => [
+  index('concept_checkpoint_attempts_user_node_created_idx').on(table.userId, table.nodeId, table.createdAt),
+  index('concept_checkpoint_attempts_user_content_created_idx').on(table.userId, table.contentId, table.createdAt),
+  check(
+    'concept_checkpoint_attempts_target_chk',
+    sql`(${table.nodeId} is not null and ${table.contentId} is null) or (${table.nodeId} is null and ${table.contentId} is not null)`,
+  ),
+  check('concept_checkpoint_attempts_status_chk', sql`${table.status} in ('in_progress', 'completed')`),
+  check(
+    'concept_checkpoint_attempts_counts_chk',
+    sql`${table.totalQuestions} between 3 and 5 and ${table.correctCount} >= 0 and ${table.correctCount} <= ${table.totalQuestions}`,
+  ),
+  check(
+    'concept_checkpoint_attempts_accuracy_chk',
+    sql`${table.accuracy} is null or (${table.accuracy} >= 0 and ${table.accuracy} <= 100)`,
+  ),
+  check(
+    'concept_checkpoint_attempts_mastery_chk',
+    sql`${table.masteryStatusAfter} is null or ${table.masteryStatusAfter} in ('unlearned', 'learning', 'reinforcement', 'mastered')`,
+  ),
+])
+
+export const conceptMastery = pgTable('concept_mastery', {
+  masteryId: text('mastery_id').primaryKey(),
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade', onUpdate: 'cascade' }),
+  nodeId: text('node_id'),
+  contentId: text('content_id').references(() => materiContents.contentId, { onDelete: 'cascade', onUpdate: 'cascade' }),
+  masteryStatus: text('mastery_status').notNull().default('unlearned'),
+  attempts: integer('attempts').notNull().default(0),
+  qualifyingStreak: integer('qualifying_streak').notNull().default(0),
+  bestAccuracy: real('best_accuracy'),
+  lastAccuracy: real('last_accuracy'),
+  lastCompletedAt: timestamp('last_completed_at', { withTimezone: true, mode: 'date' }),
+  updatedAt: updatedAt(),
+}, table => [
+  uniqueIndex('concept_mastery_user_node_uq').on(table.userId, table.nodeId).where(sql`${table.nodeId} is not null`),
+  uniqueIndex('concept_mastery_user_content_uq').on(table.userId, table.contentId).where(sql`${table.contentId} is not null`),
+  check(
+    'concept_mastery_target_chk',
+    sql`(${table.nodeId} is not null and ${table.contentId} is null) or (${table.nodeId} is null and ${table.contentId} is not null)`,
+  ),
+  check(
+    'concept_mastery_status_chk',
+    sql`${table.masteryStatus} in ('unlearned', 'learning', 'reinforcement', 'mastered')`,
+  ),
+  check(
+    'concept_mastery_counts_chk',
+    sql`${table.attempts} >= 0 and ${table.qualifyingStreak} >= 0 and ${table.qualifyingStreak} <= ${table.attempts}`,
+  ),
+  check(
+    'concept_mastery_accuracy_chk',
+    sql`(${table.bestAccuracy} is null or (${table.bestAccuracy} >= 0 and ${table.bestAccuracy} <= 100)) and (${table.lastAccuracy} is null or (${table.lastAccuracy} >= 0 and ${table.lastAccuracy} <= 100))`,
+  ),
+])
+
 export const requestLedger = pgTable('_request_ledger', {
   requestId: text('request_id').primaryKey(),
   action: text('action').notNull(),
@@ -522,6 +594,8 @@ export const schema = {
   kataBakuProgress,
   materiProgress,
   materiDrafts,
+  conceptCheckpointAttempts,
+  conceptMastery,
   requestLedger,
   vocabularyImportBatches,
   reminderLogs,

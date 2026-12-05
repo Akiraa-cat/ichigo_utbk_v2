@@ -5,17 +5,22 @@ import { useApp } from '~/composables/useApp'
 const { dataError, canRetryDataError, isLoadingSkeleton, isRefreshing, refreshError, loadData } = useApp()
 const currentRoute = useRoute()
 const splashVisible = useState('ichigo-startup-splash', () => true)
-const isVocabularyRoute = computed(() => currentRoute.path.startsWith('/vocabularies'))
+const isIndependentRoute = computed(() => currentRoute.path.startsWith('/vocabularies') || currentRoute.path === '/whiteboard')
+const isCheckpointRoute = computed(() => currentRoute.path === '/checkpoint')
+const isWhiteboardRoute = computed(() => currentRoute.path === '/whiteboard')
+const isWhiteboardEditorRoute = computed(() => isWhiteboardRoute.value && typeof currentRoute.query.boardId === 'string' && currentRoute.query.boardId.length > 0)
+const isWhiteboardLibraryRoute = computed(() => isWhiteboardRoute.value && !isWhiteboardEditorRoute.value)
+const isChromeHiddenRoute = computed(() => isCheckpointRoute.value || isWhiteboardEditorRoute.value)
 </script>
 
 <template>
   <div class="min-h-screen bg-paper text-ink flex flex-col">
-    <HeaderBar />
+    <HeaderBar v-if="!isChromeHiddenRoute" />
     <main
       class="flex-1 w-full max-w-6xl mx-auto px-4 md:px-6 pt-20"
-      :class="currentRoute.path.startsWith('/kata-baku') || currentRoute.path === '/data' ? 'pb-4' : 'pb-24 md:pb-12'"
+      :class="isChromeHiddenRoute ? 'max-w-none px-0 pt-0 pb-0' : isWhiteboardLibraryRoute ? 'max-w-none px-0 pt-20 pb-0' : currentRoute.path.startsWith('/kata-baku') || currentRoute.path === '/data' ? 'pb-4' : 'pb-24 md:pb-12'"
     >
-      <template v-if="!isVocabularyRoute">
+      <template v-if="!isIndependentRoute">
         <div v-show="isLoadingSkeleton">
           <SkeletonCard />
         </div>
@@ -55,7 +60,7 @@ const isVocabularyRoute = computed(() => currentRoute.path.startsWith('/vocabula
       </template>
       <slot v-else />
     </main>
-    <BottomNav />
+    <BottomNav v-if="!isChromeHiddenRoute && !isWhiteboardLibraryRoute" />
     <MangaOverlays />
     <StartupSplash v-if="splashVisible" />
   </div>

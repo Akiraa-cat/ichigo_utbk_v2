@@ -49,3 +49,29 @@ Untuk menjaga akurasi kurikulum Ichigo UTBK-SNBT 2026, beberapa topik populer di
 1. **Materi Matematika Tingkat Lanjut (Peminatan Saintek Lama):** Topik seperti *Integral*, *Turunan/Diferensial*, *Limit Fungsi Trigonometri*, *Vektor Ruang*, *Irisan Kerucut (Elips/Hiperbola)*, dan *Distribusi Binomial* tidak tercantum dalam Framework PK/PM SNPMB 2026 yang merujuk pada kurikulum umum SMA/sederajat. Jika dimunculkan dalam sistem latihan lanjutan, statusnya harus diklasifikasikan sebagai `enrichment`, bukan syarat wajib UTBK.
 2. **Pengetahuan Hafalan Konten Saintek/Soshum pada LBI & LBE:** Meskipun Framework SNPMB 2026 secara eksplisit menyebutkan konteks bacaan *Kimia, Fisika, Biologi, Ekonomi, Sejarah, Sosiogeografi,* dan *Apresiasi Sastra*, soal-soal UTBK dirancang agar jawabannya dapat ditarik melalui literasi teks dan penalaran informasi yang tersedia di dalam bacaan, bukan hafalan rumus fisika atau tanggal sejarah semata.
 3. **Pengetahuan Umum Ensiklopedis pada PPU:** PPU menguji pengetahuan leksikal dan pemahaman informasi sosial-budaya Indonesia berbasis teks bacaan, bukan kuis hafalan ibu kota negara atau daftar penemu dunia tanpa konteks teks.
+
+---
+
+## 4. Audit Cakupan Dataset Graph yang Dirender
+
+Implementasi aplikasi menggunakan [`nodes.json`](./nodes.json) sebagai satu-satunya sumber node dan [`edges.json`](./edges.json) sebagai sumber relasi. Dokumen metode sumber yang tersedia secara fisik adalah [`source.md`](./source.md); laporan ini tersedia sebagai `coverage_report.md`.
+
+Perbandingan ID kanonik dilakukan secara case-insensitive antara ID eksplisit dalam [`taxonomy.md`](./taxonomy.md) dan `id` pada `nodes.json`:
+
+| Pemeriksaan | Hasil |
+| :--- | :---: |
+| ID eksplisit pada taksonomi | 334 |
+| ID cocok pada `nodes.json` | 65 |
+| ID taksonomi yang belum tersedia di dataset node | 269 |
+| Node JSON yang tidak tercantum sebagai ID eksplisit taksonomi | 9 |
+| Total node yang dirender dari `nodes.json` | 74 |
+
+Sembilan node yang hanya tercantum di dataset JSON adalah `ichigo-root`, `cat-fnd`, `cat-pu`, `cat-ppu`, `cat-pbm`, `cat-pk`, `cat-lbi`, `cat-lbe`, dan `cat-pm`. Node-node tersebut adalah root dan kategori utama; tidak dibuat placeholder atau stub untuk ID taksonomi yang belum tersedia pada JSON.
+
+### Anomali Hierarki yang Dipertahankan
+
+Node `pu-ind-gen-02-a` memiliki `level: 6` dan `parent_id: "pu-ind-gen"` pada `nodes.json`, sedangkan parent tersebut memiliki level 4. `taxonomy.md` menyebut node level 5 `PU-IND-GEN-02`, tetapi node itu tidak tersedia di `nodes.json`. Sesuai aturan integrasi, renderer mempertahankan level 6 serta parent ID yang tersedia, mengizinkan lompatan level 4 ke 6, dan tidak menyisipkan node yang hilang. Parent ID tetap divalidasi terhadap node JSON.
+
+Audit struktur JSON menemukan 74 ID dan slug node unik, seluruh parent dan endpoint edge tersedia, serta tidak menemukan siklus parent atau prasyarat. Level anak harus lebih tinggi daripada level parent, tetapi tidak diwajibkan berurutan satu tingkat agar anomali di atas dapat dipertahankan. Dataset berisi 32 edge: 8 `contains`, 16 `prerequisite_of`, 6 `applied_in`, dan 2 `related_to`.
+
+Level dataset tersebar sebagai berikut: level 1: 1 node; level 2: 8; level 3: 32; level 4: 19; level 5: 7; level 6: 7. Status cakupan node: 43 `official`, 29 `foundational`, dan 2 `observed`.

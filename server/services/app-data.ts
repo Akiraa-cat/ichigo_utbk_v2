@@ -318,7 +318,9 @@ async function getSettings(db: DatabaseExecutor, userId: string) {
     values.choice_2_program = profile.choice2ProgramName || profile.secondTargetMajor || ''
     if (!values.target_university && profile.targetUniversity) values.target_university = profile.targetUniversity
     if (!values.target_major && profile.targetMajor) values.target_major = profile.targetMajor
-    if (!values.focus_subtests && profile.targetSubtests) values.focus_subtests = profile.targetSubtests
+    if (profile.targetSubtests !== null && profile.targetSubtests !== undefined) {
+      values.focus_subtests = profile.targetSubtests
+    }
   }
   return values
 }

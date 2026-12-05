@@ -17,6 +17,7 @@ import {
   X,
 } from '@lucide/vue'
 import { useKataBakuLibrary } from '~/composables/useKataBakuLibrary.js'
+import SelectDropdown from '~/components/shared/SelectDropdown.vue'
 import { getKataBakuProgressSummary } from '~/utils/kataBaku.js'
 import {
   getKataBakuCsvRowState,
@@ -36,6 +37,14 @@ const savingForm = ref(false)
 const pendingArchive = ref(null)
 const archiveError = ref('')
 const archiving = ref(false)
+const reviewStatusOptions = [
+  { value: 'review_required', label: 'Perlu ditinjau' },
+  { value: 'verified', label: 'Terverifikasi (wajib sertakan referensi)' },
+]
+const classificationOptions = [
+  { value: 'needs_review', label: 'Perlu verifikasi' },
+  { value: 'nonstandard', label: 'Tidak baku (sudah diperiksa)' },
+]
 
 const progress = computed(() => getKataBakuProgressSummary(pairs.value))
 const reviewCount = computed(() => pairs.value.filter(pair =>
@@ -401,10 +410,7 @@ function declineAiSuggestion(proposalId) {
           <input v-model="form.kbbiReference" type="url" maxlength="1000" placeholder="https://..." class="mt-1 min-h-10 w-full rounded-lg border border-ink/25 bg-paper px-3 text-sm font-normal">
         </label>
         <label class="text-xs font-bold">Status verifikasi
-          <select v-model="form.reviewStatus" class="mt-1 min-h-10 w-full rounded-lg border border-ink/25 bg-paper px-3 text-sm font-normal">
-            <option value="review_required">Perlu ditinjau</option>
-            <option value="verified">Terverifikasi (wajib sertakan referensi)</option>
-          </select>
+          <SelectDropdown v-model="form.reviewStatus" :options="reviewStatusOptions" label="Status verifikasi" />
         </label>
         <label class="text-xs font-bold">Catatan penggunaan
           <input v-model="form.reviewNote" maxlength="2000" class="mt-1 min-h-10 w-full rounded-lg border border-ink/25 bg-paper px-3 text-sm font-normal">
@@ -514,10 +520,7 @@ function declineAiSuggestion(proposalId) {
               <textarea v-model="proposal.explanation" :disabled="!proposal.editing" rows="2" class="mt-1 w-full rounded border border-ink/20 bg-paper px-2 py-1 text-sm font-normal normal-case" />
             </label>
             <label class="text-[10px] font-bold uppercase text-ink-muted">Klasifikasi pasangan
-              <select v-model="proposal.classification" :disabled="!proposal.editing" class="mt-1 min-h-9 w-full rounded border border-ink/20 bg-paper px-2 text-xs font-normal normal-case">
-                <option value="needs_review">Perlu verifikasi</option>
-                <option value="nonstandard">Tidak baku (sudah diperiksa)</option>
-              </select>
+              <SelectDropdown v-model="proposal.classification" :options="classificationOptions" label="Klasifikasi pasangan kata" :disabled="!proposal.editing" />
             </label>
             <label class="text-[10px] font-bold uppercase text-ink-muted">Referensi KBBI
               <input v-model="proposal.kbbiReference" :disabled="!proposal.editing" type="url" placeholder="Isi setelah memeriksa sumber" class="mt-1 min-h-9 w-full rounded border border-ink/20 bg-paper px-2 text-xs font-normal normal-case">

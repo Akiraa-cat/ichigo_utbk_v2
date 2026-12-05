@@ -18,7 +18,7 @@ export default defineNuxtPlugin(() => {
   }
 
   const requiresAppData = (path) =>
-    !['/login', '/register', '/onboarding', '/change-password', '/profile'].includes(path) &&
+    !['/login', '/register', '/onboarding', '/change-password', '/profile', '/whiteboard'].includes(path) &&
     !path.startsWith('/vocabularies')
 
   watch(

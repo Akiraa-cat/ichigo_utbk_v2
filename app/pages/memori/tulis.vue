@@ -6,6 +6,7 @@ import { getTodayIso } from '~/utils/dateUtils.js'
 import { hasNoteText, formatNoteDate } from '~/utils/noteContent.js'
 import { SUBTEST_ORDER } from '~/utils/subtests.js'
 import { useApp } from '~/composables/useApp'
+import SelectDropdown from '~/components/shared/SelectDropdown.vue'
 
 const route = useRoute()
 const { tryouts, settings, pushToast, getRequestId, completeRequestId } = useApp()
@@ -29,6 +30,11 @@ const tryoutOptions = computed(() =>
       label: `${item.title} — ${formatNoteDate(item.date, { short: true })}`,
     })),
 )
+const subtestOptions = SUBTEST_ORDER.map(code => ({ value: code, label: code }))
+const tryoutSelectOptions = computed(() => [
+    { value: '', label: 'Tanpa Try Out' },
+    ...tryoutOptions.value.map(option => ({ value: option.id, label: option.label })),
+])
 
 watch(category, (value) => {
   if (value === 'RANDOM') {
@@ -174,17 +180,7 @@ async function submitNote() {
           <h2 class="font-condensed text-lg font-bold uppercase text-ink">C. Pilih Subtes Terkait</h2>
           <span class="rounded border border-ink/15 bg-paper px-2 py-1 text-[9px] font-bold uppercase text-ink-muted">Bisa lebih dari satu</span>
         </div>
-        <div class="flex flex-wrap gap-2">
-          <label
-            v-for="code in SUBTEST_ORDER"
-            :key="code"
-            class="inline-flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-xs font-bold uppercase transition-colors"
-            :class="subtests.includes(code) ? 'border-ink bg-manga-red-soft text-manga-red-dark' : 'border-ink/25 bg-paper text-ink-muted'"
-          >
-            <input v-model="subtests" type="checkbox" :value="code" class="h-4 w-4 accent-primary">
-            {{ code }}
-          </label>
-        </div>
+        <SelectDropdown v-model="subtests" :options="subtestOptions" label="Subtes terkait" placeholder="Pilih subtes" multiple searchable />
       </section>
 
       <section v-if="category === 'UTBK'" class="rounded-xl border-2 border-ink bg-surface p-4 manga-shadow-sm">
@@ -192,11 +188,7 @@ async function submitNote() {
           <h2 class="font-condensed text-lg font-bold uppercase text-ink">D. Hubungkan dengan Try Out</h2>
           <span class="rounded border border-ink/15 bg-paper px-2 py-1 text-[9px] font-bold uppercase text-ink-muted">Opsional</span>
         </div>
-        <label for="note-tryout" class="sr-only">Pilih Try Out</label>
-        <select id="note-tryout" v-model="tryoutId" class="h-11 w-full rounded-lg border border-ink/30 bg-paper px-3 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-primary/30">
-          <option value="">Tanpa Try Out</option>
-          <option v-for="tryout in tryoutOptions" :key="tryout.id" :value="tryout.id">{{ tryout.label }}</option>
-        </select>
+        <SelectDropdown v-model="tryoutId" :options="tryoutSelectOptions" label="Try Out terkait" placeholder="Pilih Try Out" searchable />
         <p v-if="!tryoutOptions.length" class="mt-2 text-xs text-ink-muted">Belum ada data Try Out tersimpan.</p>
       </section>
 

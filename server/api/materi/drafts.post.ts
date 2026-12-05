@@ -4,7 +4,7 @@ import { getDatabase } from '../../db'
 import { materiDrafts, materiFolders } from '../../db/schema'
 import { generateMateriLesson } from '../../services/materi-generation'
 import { requireAuthSession } from '../../utils/auth-session'
-import { isFolderInBranch, parseMateriContentData, validateMateriTopic } from '../../utils/materi'
+import { isFolderInBranch, parseMateriContentData, validateMateriDescription, validateMateriTopic } from '../../utils/materi'
 
 export default defineEventHandler(async (event) => {
   const session = await requireAuthSession(event)
@@ -13,6 +13,7 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 400, statusMessage: 'Pilih folder tujuan dan masukkan topik materi.' })
   }
   const topic = validateMateriTopic(body.topic)
+  const description = validateMateriDescription(body.description)
   const db = getDatabase()
   const folders = await db.select({
     folderId: materiFolders.folderId,
@@ -22,7 +23,7 @@ export default defineEventHandler(async (event) => {
   if (!isFolderInBranch(folders, body.folderId, 'matematika')) {
     throw createError({ statusCode: 400, statusMessage: 'Materi AI hanya dapat disimpan di folder Matematika.' })
   }
-  const generated = await generateMateriLesson(topic)
+  const generated = await generateMateriLesson(topic, { description })
   const draftId = randomUUID()
   const now = new Date()
   const [draft] = await db.insert(materiDrafts).values({

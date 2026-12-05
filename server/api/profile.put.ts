@@ -213,7 +213,10 @@ export default defineEventHandler(async (event) => {
     const preferences = [
       ...(targetScore !== undefined ? [{ settingKey: 'target_score', settingValue: targetScore }] : []),
       ...(utbkDate !== undefined ? [{ settingKey: 'utbk_date', settingValue: utbkDate }] : []),
-      ...(targetSubtests !== undefined ? [{ settingKey: 'target_subtests', settingValue: targetSubtests }] : []),
+      ...(targetSubtests !== undefined ? [
+        { settingKey: 'target_subtests', settingValue: targetSubtests },
+        { settingKey: 'focus_subtests', settingValue: targetSubtests },
+      ] : []),
       ...(choice1 ? [
         { settingKey: 'target_university', settingValue: choice1.institutionName },
         { settingKey: 'target_major', settingValue: choice1.programName },

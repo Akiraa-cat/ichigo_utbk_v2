@@ -11,6 +11,11 @@ export interface GeneratedMateriLesson {
   }
 }
 
+interface MateriGenerationOptions {
+  description?: string | null
+  revision?: { title: string; contentData: unknown; instructions: string }
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
@@ -105,6 +110,14 @@ function validateBlock(value: unknown, index: number): Record<string, unknown> {
         },
       }
     }
+    case 'diagram': {
+      const svg = requiredText(value.svg, `blocks[${index}].svg`, 20_000)
+      if (!/^<svg(?:\s|>)/i.test(svg) || !/<\/svg>\s*$/i.test(svg)) {
+        throw new Error(`Invalid generated lesson SVG diagram ${index + 1}.`)
+      }
+      const caption = optionalText(value.caption, `blocks[${index}].caption`, 1000)
+      return { type: 'diagram', heading, svg, ...(caption ? { caption } : {}) }
+    }
     default:
       throw new Error(`Unsupported generated lesson block type: ${value.type}.`)
   }
@@ -138,12 +151,57 @@ export function validateGeneratedMateri(value: unknown): GeneratedMateriLesson {
 
 function extractJson(text: string): unknown {
   const cleaned = text.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')
-  return JSON.parse(cleaned)
+  try {
+    return JSON.parse(cleaned)
+  } catch (originalError) {
+    const repaired = repairJsonStringBackslashes(cleaned)
+    if (repaired === cleaned) throw originalError
+    return JSON.parse(repaired)
+  }
+}
+
+export function repairJsonStringBackslashes(text: string): string {
+  let insideString = false
+  let escaped = false
+  let result = ''
+
+  for (let index = 0; index < text.length; index++) {
+    const char = text[index]!
+    if (!insideString) {
+      if (char === '"') insideString = true
+      result += char
+      continue
+    }
+
+    if (escaped) {
+      escaped = false
+      if ('"\\/'.includes(char)) {
+        result += char
+      } else if (char === 'u' && /^[0-9a-fA-F]{4}$/.test(text.slice(index + 1, index + 5))) {
+        result += char
+      } else if ('bfnrt'.includes(char)) {
+        result += `\\${char}`
+      } else {
+        result += `\\${char}`
+      }
+      continue
+    }
+
+    if (char === '\\') {
+      escaped = true
+      result += char
+      continue
+    }
+    if (char === '"') insideString = false
+    result += char
+  }
+
+  return result
 }
 
 export async function generateMateriLesson(
   topic: string,
-  revision?: { title: string; contentData: unknown; instructions: string },
+  { description, revision }: MateriGenerationOptions = {},
 ): Promise<GeneratedMateriLesson> {
   const { apiKey, model } = getGeminiConfig()
   if (!apiKey) {
@@ -156,8 +214,12 @@ export async function generateMateriLesson(
     'Kamu adalah tutor UTBK matematika dan penyunting materi ajar berbahasa Indonesia.',
     'Buat materi yang benar, runtut, dan relevan dengan topik. Periksa kembali setiap operasi dan jawaban matematika sebelum merespons.',
     'Jangan mengarang referensi, sumber, klaim verifikasi, atau kepastian ketika tidak yakin; tulis ketidakpastian pada verificationNote.',
-    'Sesuaikan blok dengan topik. Gunakan hanya jenis blok: text, formula, example, steps, practice, table, right_triangle.',
-    'Gunakan rumus sebagai teks biasa yang terbaca (unicode diperbolehkan), bukan HTML, SVG, Markdown mentah, atau kode.',
+    'Sesuaikan blok dengan topik. Gunakan hanya jenis blok baru: text, formula, example, steps, practice, table, diagram. right_triangle hanya dipertahankan untuk membaca materi lama; jangan hasilkan jenis blok tersebut.',
+    'Tulis semua ekspresi matematika dalam sintaks LaTeX valid: gunakan \\frac untuk pecahan, ^ untuk pangkat, _ untuk indeks, \\sqrt untuk akar, serta bmatrix/vmatrix/aligned untuk matriks, determinan, dan langkah sistem persamaan. Rumus pada blok formula berisi LaTeX tanpa delimiter; persamaan dalam narasi, soal, jawaban, atau langkah WAJIB dibungkus \\(...\\) untuk inline dan \\[...\\] untuk block. Jangan tulis LaTeX mentah tanpa delimiter di teks. Jangan menyalin notasi yang sama dua kali dalam Unicode/plain text dan LaTeX. Pisahkan sistem persamaan dan setiap operasi hitung per langkah atau aligned equation.',
+    'Gunakan baris baru yang nyata antarlangkah. Jangan menulis dua karakter backslash+n (\\n) sebagai pemisah baris. Jangan gabungkan langkah bernomor menjadi satu baris panjang; setiap langkah harus menjadi item terpisah.',
+    'Untuk materi geometri, koordinat, atau diagram matematis yang terbantu visual, tambahkan blok diagram berisi SVG mandiri dengan viewBox, label kontekstual, dan garis bantu seperlunya. Jangan gunakan gambar eksternal, script, style, event handler, href, foreignObject, atau resource eksternal. Gunakan diagram hanya jika membantu pemahaman.',
+    'Aturan pelabelan diagram bangun ruang: gunakan semua nama titik secara konsisten dan urut, setiap titik hanya sekali, setiap label tepat di dekat titiknya, dan jangan menaruh huruf dekoratif/acak. Untuk kubus/balok dengan proyeksi dua persegi, tetapkan ABCD berurutan mengelilingi bidang alas (A sudut depan-kiri bawah, B depan-kanan bawah, C belakang-kanan bawah, D belakang-kiri bawah), lalu EFGH tepat di atas pasangan yang bersesuaian (AE, BF, CG, DH adalah rusuk tegak). Garis tersembunyi dibuat putus-putus. Jangan melabeli hanya beberapa titik atau menukar pasangan sudut. Untuk prisma segitiga gunakan ABC dan DEF dengan rusuk penghubung AD, BE, CF; untuk limas gunakan A sebagai puncak dan B,C,D,... berurutan pada alas. Jelaskan orientasi pada caption bila diperlukan.',
+    'Pastikan identitas geometris sesuai: rusuk, diagonal bidang, dan diagonal ruang harus berujung pada titik yang benar. Jangan memberi nama ABH/ABC pada objek jika titik tersebut tidak membentuk bangun yang disebut.',
     'Balas JSON saja dengan bentuk: {"title":"...","intro":"...","objectives":["..."],"verificationNote":"...","blocks":[...]}',
     'Blok text: {"type":"text","heading":"...","body":"..."}.',
     'Blok formula: {"type":"formula","heading":"...","formula":"...","caption":"..."} (caption opsional).',
@@ -165,41 +227,97 @@ export async function generateMateriLesson(
     'Blok steps: {"type":"steps","heading":"...","steps":["langkah 1","langkah 2"]}.',
     'Blok practice: {"type":"practice","heading":"...","questions":[{"question":"...","answer":"...","explanation":"..."}]}',
     'Blok table: {"type":"table","heading":"...","headers":["...","..."],"rows":[["...","..."]]}',
-    'Blok right_triangle: {"type":"right_triangle","labels":{"a":"...","b":"...","c":"..."}}; gunakan hanya bila relevan.',
+    'Untuk diagram segitiga maupun geometri lain, gunakan blok diagram SVG mandiri, bukan blok right_triangle lama.',
+    'Blok diagram: {"type":"diagram","heading":"...","svg":"<svg viewBox=\\"0 0 320 200\\">...</svg>","caption":"..."}; caption opsional.',
+    'Jika topiknya SPLDV dengan Metode Cramer, urutkan koefisien kolom X lalu Y, tampilkan sistem, determinan D, Dx, Dy, substitusi pecahan, dan kesimpulan. Setiap persamaan atau determinan pada teks harus dibungkus delimiter LaTeX dan langkah panjang dipisah dengan baris baru/item list. Terapkan hanya ketika sesuai dengan topik.',
     'Materi harus memuat contoh beserta pembahasan dan latihan; objectives dan ringkasan boleh berupa blok text.',
     revision
-      ? `Revisi hanya untuk draf berikut. Terapkan instruksi tanpa memublikasikan materi.\nTopik: ${topic}\nJudul sekarang: ${revision.title}\nMateri sekarang: ${JSON.stringify(revision.contentData)}\nInstruksi revisi: ${revision.instructions}`
-      : `Topik: ${topic}`,
+      ? `Revisi hanya untuk draf berikut. Terapkan instruksi tanpa memublikasikan materi.\nTopik: ${topic}\nDeskripsi spesifik: ${description || 'Tidak diberikan.'}\nJudul sekarang: ${revision.title}\nMateri sekarang: ${JSON.stringify(revision.contentData)}\nInstruksi revisi: ${revision.instructions}`
+      : `Topik: ${topic}\nDeskripsi spesifik: ${description || 'Tidak diberikan.'}\nGunakan deskripsi tersebut sebagai arahan tambahan untuk menentukan cakupan, tingkat kedalaman, contoh, dan latihan. Jika kosong, buat materi sesuai topik.`,
   ].join('\n')
 
   const controller = new AbortController()
   const timeout = setTimeout(() => controller.abort(), 45_000)
   try {
-    const response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
-      {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey },
-        signal: controller.signal,
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: requestText }] }],
-          generationConfig: { responseMimeType: 'application/json', temperature: 0.15, maxOutputTokens: 8192 },
-        }),
-      },
-    )
-    if (!response.ok) {
-      const error = new Error('AI gagal menghasilkan materi. Coba lagi beberapa saat.')
-      Object.assign(error, { statusCode: response.status === 429 ? 429 : 502 })
+    let response: Response | null = null
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        response = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+          {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey },
+            signal: controller.signal,
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: requestText }] }],
+              generationConfig: { responseMimeType: 'application/json', temperature: 0.15, maxOutputTokens: 8192 },
+            }),
+          },
+        )
+      } catch (fetchError) {
+        if (attempt < 2 && !controller.signal.aborted) {
+          await new Promise(resolve => setTimeout(resolve, (attempt + 1) * 1800))
+          continue
+        }
+        throw fetchError
+      }
+      if (response.ok) break
+      if (attempt < 2 && [429, 502, 503, 504].includes(response.status)) {
+        await new Promise(resolve => setTimeout(resolve, (attempt + 1) * 1800))
+        continue
+      }
+      let providerMessage = ''
+      try {
+        const providerPayload = await response.json() as {
+          error?: { message?: unknown }
+        }
+        if (typeof providerPayload.error?.message === 'string') {
+          providerMessage = providerPayload.error.message.replace(/\s+/g, ' ').slice(0, 240)
+        }
+      } catch {
+        providerMessage = ''
+      }
+      const publicMessage = response.status === 401 || response.status === 403
+        ? 'Konfigurasi layanan AI ditolak oleh provider. Periksa GEMINI_API_KEY.'
+        : response.status === 404
+          ? 'Model Gemini yang dikonfigurasi tidak tersedia.'
+          : response.status === 429
+            ? 'Batas permintaan Gemini tercapai. Coba lagi beberapa saat.'
+            : 'Gemini API menolak permintaan atau tidak dapat memproses materi.'
+      const error = new Error(publicMessage)
+      Object.assign(error, {
+        statusCode: response.status === 429 ? 429 : 502,
+        providerStatus: response.status,
+        providerMessage,
+      })
+      throw error
+    }
+    if (!response?.ok) {
+      const error = new Error('Layanan Gemini sedang overload. Coba lagi beberapa saat.')
+      Object.assign(error, { statusCode: 503 })
       throw error
     }
     const payload: unknown = await response.json()
     const candidates = (payload as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> }).candidates
     const resultText = candidates?.[0]?.content?.parts?.map(part => part.text || '').join('').trim()
-    if (!resultText) throw new Error('AI did not return generated lesson content.')
-    return validateGeneratedMateri(extractJson(resultText))
+    if (!resultText) {
+      const error = new Error('Gemini tidak mengembalikan konten materi.')
+      Object.assign(error, { statusCode: 502 })
+      throw error
+    }
+    try {
+      return validateGeneratedMateri(extractJson(resultText))
+    } catch (validationError) {
+      const detail = validationError instanceof Error ? validationError.message : 'Respons AI tidak valid.'
+      const error = new Error(`Respons AI tidak valid: ${detail}`)
+      Object.assign(error, { statusCode: 502, aiResponseIssue: detail })
+      throw error
+    }
   } catch (error) {
     if (error instanceof Error && 'statusCode' in error) throw error
-    const failure = new Error('Materi AI gagal dibuat atau responsnya tidak valid. Coba lagi.')
+    const failure = new Error(controller.signal.aborted
+      ? 'Permintaan materi AI melewati batas waktu. Coba lagi.'
+      : 'Tidak dapat terhubung ke layanan Gemini. Periksa koneksi server dan coba lagi.')
     Object.assign(failure, { statusCode: controller.signal.aborted ? 504 : 502 })
     throw failure
   } finally {
