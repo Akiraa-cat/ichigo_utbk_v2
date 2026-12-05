@@ -21,6 +21,24 @@ export interface WhiteboardBoardRecord {
   updatedAt: number
 }
 
+export function getUniqueWhiteboardName(
+  name: string,
+  boards: readonly Pick<WhiteboardBoardRecord, 'id' | 'name'>[],
+  excludeId?: string,
+): string {
+  const baseName = name.trim()
+  const existingNames = new Set(
+    boards
+      .filter(board => board.id !== excludeId)
+      .map(board => board.name.trim().toLocaleLowerCase()),
+  )
+  if (!existingNames.has(baseName.toLocaleLowerCase())) return baseName
+
+  let index = 1
+  while (existingNames.has(`${baseName} (${index})`.toLocaleLowerCase())) index += 1
+  return `${baseName} (${index})`
+}
+
 const databaseName = 'ichigo-whiteboard'
 const objectStoreName = 'boards'
 let databaseRequest: Promise<IDBDatabase> | null = null

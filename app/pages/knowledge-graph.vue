@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ArrowLeft, ChevronsDownUp, ChevronsUpDown, RotateCw, Smartphone, Sparkles } from '@lucide/vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, type CSSProperties } from 'vue'
+import { useLandscapeOrientation } from '~/composables/useLandscapeOrientation'
 import {
   getKnowledgeGraphChildren,
   KNOWLEDGE_GRAPH_EDGES,
@@ -96,7 +97,9 @@ const relatedIds = ref(new Set<string>())
 const ancestorIds = ref(new Set<string>())
 const nodeMastery = ref<Record<string, string>>({})
 const masteryLoadError = ref('')
+const isTouchDevice = ref(false)
 const { session } = useAuthSession()
+const { message: orientationMessage, isLocked: orientationLocked, lockLandscape, restorePortrait } = useLandscapeOrientation()
 const nodes = reactive<PositionedNode[]>(KNOWLEDGE_GRAPH_NODES.map(node => ({
   ...node,
   childIds: getKnowledgeGraphChildren(node.id).map(child => child.id),
@@ -883,9 +886,14 @@ function reinitializeGraphLayout() {
   if (selectedNode.value) void focus(selectedNode.value)
 }
 
-function toggleLandscapeLayout() {
+async function toggleLandscapeLayout() {
   landscapeLayout.value = !landscapeLayout.value
   reinitializeGraphLayout()
+}
+
+async function toggleScreenOrientation() {
+  if (orientationLocked.value) await restorePortrait()
+  else await lockLandscape(true)
 }
 
 function onResize() {
@@ -906,6 +914,9 @@ function onResize() {
 onMounted(async () => {
   width = window.innerWidth
   height = window.innerHeight
+  isTouchDevice.value = window.matchMedia('(pointer: coarse)').matches
+  width = window.innerWidth
+  height = window.innerHeight
   viewportSize.value = { width, height }
   reduceMotion.value = window.matchMedia('(prefers-reduced-motion: reduce)').matches
   await nextTick()
@@ -921,6 +932,7 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  void restorePortrait()
   cancelAnimationFrame(viewAnimation)
   cancelAnimationFrame(renderFrame)
   window.removeEventListener('resize', onResize)
@@ -1024,6 +1036,7 @@ onBeforeUnmount(() => {
       Seret · cubit · ketuk node; badge + membuka konsep detail
     </p>
     <p v-if="layoutSaveError" class="graph-hint graph-save-warning" role="status">Posisi kategori tidak dapat disimpan di perangkat ini.</p>
+    <p v-if="orientationMessage" class="graph-hint graph-orientation-warning" role="status">{{ orientationMessage }}</p>
     <NuxtLink to="/" class="btn red graph-back-link" aria-label="Kembali ke beranda">
       <ArrowLeft class="h-4 w-4" />
       Kembali
@@ -1031,6 +1044,18 @@ onBeforeUnmount(() => {
   </div>
 
   <div class="graph-controls">
+    <button
+      v-if="isTouchDevice"
+      type="button"
+      class="btn sq"
+      :class="{ red: orientationLocked }"
+      :aria-pressed="orientationLocked"
+      :aria-label="orientationLocked ? 'Kembalikan layar ke portrait' : 'Putar layar ke landscape'"
+      :title="orientationLocked ? 'Kembalikan layar ke portrait' : 'Putar layar ke landscape'"
+      @click="toggleScreenOrientation"
+    >
+      <RotateCw class="h-4 w-4" />
+    </button>
     <button
       type="button"
       class="btn sq"

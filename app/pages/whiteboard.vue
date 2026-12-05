@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { ArrowLeft, Check, Eraser, Hand, LoaderCircle, Pencil, Plus, Redo2, Save, Trash2, Undo2, X, ZoomIn, ZoomOut } from '@lucide/vue'
+import { ArrowLeft, Check, Eraser, Hand, LoaderCircle, Pencil, Plus, Redo2, Save, Smartphone, Trash2, Undo2, X, ZoomIn, ZoomOut } from '@lucide/vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import { useApp } from '~/composables/useApp'
 import { useAuthSession } from '~/composables/useAuthSession'
+import { useLandscapeOrientation } from '~/composables/useLandscapeOrientation'
 import {
   createWhiteboardId,
   createWhiteboardShapePaths,
@@ -17,6 +18,7 @@ import {
 import {
   deleteWhiteboardBoard,
   elementsToStrokes,
+  getUniqueWhiteboardName,
   getWhiteboardBoard,
   listWhiteboardBoards,
   saveWhiteboardBoard,
@@ -38,6 +40,7 @@ const colors = [
   { label: 'Hitam', value: '#171717' },
   { label: 'Hijau', value: '#16834b' },
 ]
+const UNTITLED_BOARD_NAME = 'TANPA JUDUL'
 const shapeGroups = ['2D', '3D'] as const
 const penSizes = [
   { label: 'Tipis', value: 2 },
@@ -76,12 +79,15 @@ const userId = ref('')
 const boards = ref<WhiteboardBoardRecord[]>([])
 const thumbnailUrls = ref<Record<string, string>>({})
 const activeBoard = ref<WhiteboardBoardRecord | null>(null)
-const boardName = ref('Papan baru')
+const boardName = ref(UNTITLED_BOARD_NAME)
+const boardNameInput = ref<HTMLInputElement | null>(null)
 const boardDirty = ref(false)
 const boardLoading = ref(false)
 const boardError = ref('')
 const libraryError = ref('')
 const exitDialogOpen = ref(false)
+const unnamedSaveDialogOpen = ref(false)
+const returnToLibraryAfterSave = ref(false)
 const renameDialogOpen = ref(false)
 const renameTarget = ref<WhiteboardBoardRecord | null>(null)
 const renameValue = ref('')
@@ -91,10 +97,12 @@ const suppressDirty = ref(false)
 const baselineSnapshot = ref('')
 const boardId = computed(() => typeof route.query.boardId === 'string' ? route.query.boardId : null)
 const isLibrary = computed(() => !boardId.value)
+const isTouchDevice = ref(false)
 const isDrawingTool = computed(() => tool.value === 'pen' || tool.value === 'eraser' || tool.value === 'shape')
 const navigationLocked = computed(() => lockNavigationWhileDrawing.value && isDrawingTool.value)
 const { session, refreshSession } = useAuthSession()
 const { askConfirm } = useApp()
+const { message: orientationMessage, isLocked: orientationLocked, lockLandscape, restorePortrait } = useLandscapeOrientation()
 const canUndo = computed(() => historyIndex.value > 0)
 const canRedo = computed(() => historyIndex.value < history.value.length - 1)
 const selectedObjectBounds = computed(() => {
@@ -149,6 +157,14 @@ let routeLeaveResolver: ((decision: 'save' | 'discard' | 'cancel') => void) | nu
 
 function cloneStrokes(source: Stroke[]) {
   return source.slice()
+}
+
+function focusBoardName() {
+  unnamedSaveDialogOpen.value = false
+  void nextTick(() => {
+    boardNameInput.value?.focus()
+    boardNameInput.value?.select()
+  })
 }
 
 function commitHistory() {
@@ -856,7 +872,7 @@ async function createNewBoard() {
   activeBoard.value = {
     id,
     userId: userId.value,
-    name: 'Papan baru',
+    name: UNTITLED_BOARD_NAME,
     document: {
       version: 1,
       elements: [],
@@ -869,7 +885,7 @@ async function createNewBoard() {
   }
   pendingNewBoardId.value = id
   suppressDirty.value = true
-  boardName.value = 'Papan baru'
+  boardName.value = UNTITLED_BOARD_NAME
   strokes.value = []
   view.x = 0
   view.y = 0
@@ -929,15 +945,23 @@ function renderThumbnail(): Promise<Blob> {
   })
 }
 
-async function saveActiveBoard(): Promise<boolean> {
+async function saveActiveBoard(keepUntitledName = false): Promise<boolean> {
   if (!activeBoard.value || !userId.value) return false
+  if (saveStatus.value === 'saving') return false
+  const requestedName = boardName.value.trim() || UNTITLED_BOARD_NAME
+  if (!keepUntitledName && requestedName.toLocaleUpperCase() === UNTITLED_BOARD_NAME) {
+    unnamedSaveDialogOpen.value = true
+    return false
+  }
+  unnamedSaveDialogOpen.value = false
   saveStatus.value = 'saving'
   boardError.value = ''
   try {
     const now = Date.now()
+    const name = getUniqueWhiteboardName(requestedName, boards.value, activeBoard.value.id)
     const updated: WhiteboardBoardRecord = {
       ...activeBoard.value,
-      name: boardName.value.trim() || 'Papan tanpa judul',
+      name,
       document: {
         version: 1,
         elements: strokesToElements(strokes.value),
@@ -957,6 +981,10 @@ async function saveActiveBoard(): Promise<boolean> {
     else boards.value.unshift(updated)
     saveStatus.value = 'saved'
     exitDialogOpen.value = false
+    if (returnToLibraryAfterSave.value) {
+      returnToLibraryAfterSave.value = false
+      await reloadLibrary()
+    }
     return true
   } catch (error) {
     boardError.value = error instanceof Error ? error.message : 'Whiteboard gagal disimpan.'
@@ -966,9 +994,23 @@ async function saveActiveBoard(): Promise<boolean> {
 }
 
 async function reloadLibrary() {
+  returnToLibraryAfterSave.value = false
+  await restorePortrait()
   activeBoard.value = null
   boardDirty.value = false
   await router.push('/whiteboard')
+}
+
+async function toggleScreenOrientation() {
+  if (!isTouchDevice.value) {
+    orientationMessage.value = 'Rotasi layar tersedia pada perangkat mobile yang mendukung kunci orientasi.'
+    return
+  }
+  if (orientationLocked.value) {
+    await restorePortrait()
+    return
+  }
+  await lockLandscape(true)
 }
 
 function requestExit() {
@@ -980,17 +1022,20 @@ function requestExit() {
 }
 
 async function saveAndExit() {
+  exitDialogOpen.value = false
   if (routeLeaveResolver) {
+    returnToLibraryAfterSave.value = false
     const resolve = routeLeaveResolver
     routeLeaveResolver = null
     resolve('save')
     return
   }
-  if (!await saveActiveBoard()) return
-  await reloadLibrary()
+  returnToLibraryAfterSave.value = true
+  await saveActiveBoard()
 }
 
 async function discardAndExit() {
+  returnToLibraryAfterSave.value = false
   boardDirty.value = false
   exitDialogOpen.value = false
   if (routeLeaveResolver) {
@@ -1002,6 +1047,7 @@ async function discardAndExit() {
 }
 
 function cancelExit() {
+  returnToLibraryAfterSave.value = false
   exitDialogOpen.value = false
   if (routeLeaveResolver) {
     routeLeaveResolver('cancel')
@@ -1024,7 +1070,7 @@ async function renameBoard() {
     return
   }
   try {
-    const updated = { ...board, name, updatedAt: Date.now() }
+    const updated = { ...board, name: getUniqueWhiteboardName(name, boards.value, board.id), updatedAt: Date.now() }
     await saveWhiteboardBoard(updated)
     renameDialogOpen.value = false
     await loadBoardLibrary()
@@ -1056,17 +1102,21 @@ function formatEditedAt(timestamp: number) {
 }
 
 onBeforeRouteLeave(async () => {
-  if (!boardId.value || !boardDirty.value) return true
-  exitDialogOpen.value = true
-  const decision = await new Promise<'save' | 'discard' | 'cancel'>((resolve) => {
-    routeLeaveResolver = resolve
-  })
-  if (decision === 'discard') return true
-  if (decision === 'save') return saveActiveBoard()
-  return false
+  returnToLibraryAfterSave.value = false
+  if (boardId.value && boardDirty.value) {
+    exitDialogOpen.value = true
+    const decision = await new Promise<'save' | 'discard' | 'cancel'>((resolve) => {
+      routeLeaveResolver = resolve
+    })
+    if (decision === 'cancel') return false
+    if (decision === 'save' && !await saveActiveBoard()) return false
+  }
+  if (boardId.value) await restorePortrait()
+  return true
 })
 
 watch(boardId, async (id, previousId) => {
+  if (!id && previousId) await restorePortrait()
   if (!userId.value || id === previousId) return
   if (!id) {
     activeBoard.value = null
@@ -1084,9 +1134,12 @@ watch(boardId, async (id, previousId) => {
 })
 
 onMounted(async () => {
+  isTouchDevice.value = window.matchMedia('(pointer: coarse)').matches
   try {
     await ensureUser()
-    if (boardId.value) await loadBoard(boardId.value)
+    if (boardId.value) {
+      await loadBoard(boardId.value)
+    }
     else await loadBoardLibrary()
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Whiteboard tidak dapat dimuat.'
@@ -1103,6 +1156,7 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  void restorePortrait()
   resizeObserver?.disconnect()
   window.removeEventListener('keydown', onKeydown)
   document.removeEventListener('pointerdown', onShapePopoverOutsidePointer)
@@ -1187,20 +1241,39 @@ onBeforeUnmount(() => {
         </button>
         <div class="min-w-0">
           <p class="text-[9px] font-bold uppercase tracking-[.18em] text-primary">ICHIGO / RUANG KERJA</p>
-          <input v-model.trim="boardName" aria-label="Nama papan" maxlength="80" class="w-40 max-w-[42vw] truncate border-b border-transparent bg-transparent font-bebas text-2xl leading-none text-ink outline-none focus:border-primary sm:w-64">
+          <input ref="boardNameInput" v-model.trim="boardName" aria-label="Nama papan" maxlength="80" class="w-40 max-w-[42vw] truncate border-b border-transparent bg-transparent font-bebas text-2xl leading-none text-ink outline-none focus:border-primary sm:w-64">
         </div>
       </div>
       <div class="flex items-center gap-2">
+        <button type="button" :aria-pressed="orientationLocked" :aria-label="orientationLocked ? 'Kembalikan layar ke portrait' : 'Putar layar ke landscape'" :title="orientationLocked ? 'Kembalikan layar ke portrait' : 'Putar layar ke landscape'" class="inline-flex h-9 items-center gap-1 rounded-lg border border-ink/20 bg-surface-container px-2 text-[10px] font-bold uppercase text-ink" @click="toggleScreenOrientation">
+          <Smartphone class="h-4 w-4 rotate-90" /><span>{{ orientationLocked ? 'Portrait' : 'Putar' }}</span>
+        </button>
         <div class="hidden items-center gap-1.5 text-[10px] font-bold text-ink-muted sm:flex" role="status" aria-live="polite">
           <LoaderCircle v-if="saveStatus === 'saving' || saveStatus === 'loading'" class="h-3.5 w-3.5 animate-spin" />
           <Check v-else-if="saveStatus === 'saved'" class="h-3.5 w-3.5 text-secondary" />
           <span>{{ saveStatus === 'loading' ? 'Memuat' : saveStatus === 'saving' ? 'Menyimpan' : saveStatus === 'saved' ? 'Tersimpan' : saveStatus === 'unsaved' ? 'Belum disimpan' : 'Gagal menyimpan' }}</span>
         </div>
-        <button type="button" :disabled="saveStatus === 'saving' || saveStatus === 'loading' || (!boardDirty && boards.some(board => board.id === boardId))" class="inline-flex h-9 items-center gap-1 rounded-lg border-2 border-ink bg-primary px-3 text-[10px] font-bold uppercase text-on-primary disabled:opacity-45" @click="saveActiveBoard">
+        <button type="button" :disabled="saveStatus === 'saving' || saveStatus === 'loading' || (!boardDirty && boards.some(board => board.id === boardId))" class="inline-flex h-9 items-center gap-1 rounded-lg border-2 border-ink bg-primary px-3 text-[10px] font-bold uppercase text-on-primary disabled:opacity-45" @click="saveActiveBoard()">
           <Save class="h-3.5 w-3.5" /><span class="hidden sm:inline">Simpan</span>
         </button>
       </div>
     </header>
+    <div v-if="unnamedSaveDialogOpen" class="fixed inset-0 z-[95] flex items-end justify-center bg-ink/60 p-3 sm:items-center sm:p-4" @click.self="unnamedSaveDialogOpen = false">
+      <section role="alertdialog" aria-modal="true" aria-labelledby="untitled-board-title" aria-describedby="untitled-board-description" class="w-full max-w-md rounded-xl border-2 border-ink bg-surface p-5 manga-shadow-lg">
+        <div class="flex items-start gap-3">
+          <div class="grid h-10 w-10 shrink-0 place-items-center rounded-lg border-2 border-ink bg-primary text-on-primary"><Save class="h-5 w-5" /></div>
+          <div>
+            <h2 id="untitled-board-title" class="font-bebas text-2xl uppercase text-ink">Ganti Nama Papan?</h2>
+            <p id="untitled-board-description" class="mt-1 text-sm leading-relaxed text-ink-muted">Nama masih TANPA JUDUL. Sebaiknya beri nama yang mudah dikenali. Jika nama sudah dipakai, nomor akan ditambahkan otomatis.</p>
+          </div>
+        </div>
+        <div class="mt-5 grid grid-cols-1 gap-2 border-t border-ink/10 pt-4 sm:grid-cols-2">
+          <button type="button" class="rounded-lg border border-ink/25 bg-surface-container px-3 py-2.5 text-xs font-bold uppercase text-ink" @click="focusBoardName">Ubah nama</button>
+          <button type="button" :disabled="saveStatus === 'saving'" class="rounded-lg border-2 border-ink bg-primary px-3 py-2.5 text-xs font-bold uppercase text-on-primary disabled:opacity-50" @click="saveActiveBoard(true)">Simpan TANPA JUDUL</button>
+        </div>
+      </section>
+    </div>
+    <p v-if="orientationMessage" role="status" class="mx-3 mt-2 rounded-lg border border-ink/15 bg-surface-container px-3 py-2 text-xs text-ink-muted md:mx-5">{{ orientationMessage }}</p>
     <p v-if="boardError" role="alert" class="mx-3 mt-2 rounded-lg border border-error/30 bg-error-container px-3 py-2 text-xs text-on-error-container md:mx-5">{{ boardError }}</p>
     <div v-if="boardLoading" role="status" class="m-4 rounded-xl border-2 border-ink bg-surface p-5 text-sm text-ink-muted"><LoaderCircle class="mr-2 inline h-4 w-4 animate-spin" /> Membuka papan...</div>
     <div v-else-if="boardError && !activeBoard" class="m-4 rounded-xl border-2 border-ink bg-surface p-5 text-center">

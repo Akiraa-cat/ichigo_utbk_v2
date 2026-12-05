@@ -17,8 +17,14 @@ const isChromeHiddenRoute = computed(() => isCheckpointRoute.value || isWhiteboa
   <div class="min-h-screen bg-paper text-ink flex flex-col">
     <HeaderBar v-if="!isChromeHiddenRoute" />
     <main
-      class="flex-1 w-full max-w-6xl mx-auto px-4 md:px-6 pt-20"
-      :class="isChromeHiddenRoute ? 'max-w-none px-0 pt-0 pb-0' : isWhiteboardLibraryRoute ? 'max-w-none px-0 pt-20 pb-0' : currentRoute.path.startsWith('/kata-baku') || currentRoute.path === '/data' ? 'pb-4' : 'pb-24 md:pb-12'"
+      class="flex-1 w-full mx-auto"
+      :class="isChromeHiddenRoute
+        ? 'max-w-none px-0 pt-0 pb-0'
+        : isWhiteboardLibraryRoute
+          ? 'max-w-none px-0 pt-20 pb-0'
+          : currentRoute.path.startsWith('/kata-baku') || currentRoute.path === '/data'
+            ? 'max-w-6xl px-4 pt-20 pb-4 md:px-6'
+            : 'max-w-6xl px-4 pt-20 pb-24 md:px-6 md:pb-12'"
     >
       <template v-if="!isIndependentRoute">
         <div v-show="isLoadingSkeleton">

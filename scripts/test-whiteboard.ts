@@ -11,6 +11,7 @@ import {
   createWhiteboardBoardSnapshot,
   elementsToStrokes,
   strokesToElements,
+  getUniqueWhiteboardName,
   type WhiteboardBoardRecord,
 } from '../app/utils/whiteboardStore'
 
@@ -68,5 +69,9 @@ const reactiveBoard = reactive<WhiteboardBoardRecord>({
 const snapshot = createWhiteboardBoardSnapshot(reactiveBoard)
 assert.doesNotThrow(() => structuredClone(snapshot), 'IndexedDB snapshot should not contain Vue proxies')
 assert.equal(snapshot.document.elements[0]?.type === 'stroke' ? snapshot.document.elements[0].objectId : null, 'shape-1')
+
+const existingBoardNames = [{ id: 'existing', name: 'Materi' }, { id: 'existing-2', name: 'Materi (1)' }]
+assert.equal(getUniqueWhiteboardName('Materi', existingBoardNames), 'Materi (2)')
+assert.equal(getUniqueWhiteboardName('materi', existingBoardNames, 'existing'), 'materi')
 
 console.log('Whiteboard id generation, geometry, object hit testing, metadata persistence, eraser behavior, and snapshot cloning passed.')
