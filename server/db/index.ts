@@ -22,6 +22,9 @@ export function getDatabase() {
       ssl: connectionString.includes('neon.tech')
         ? { rejectUnauthorized: true }
         : undefined,
+      onConnect: async (client) => {
+        await client.query('SET search_path TO public')
+      },
     })
   }
   return drizzle(pool, { schema })
