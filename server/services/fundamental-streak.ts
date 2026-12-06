@@ -103,25 +103,17 @@ async function persistModel(
   initialQuotas: Record<string, FundamentalStreakQuota>,
 ) {
   const changedToFrozen: FundamentalStreakRecord[] = []
+  const newRecords: FundamentalStreakRecord[] = []
+  const changedRecords: FundamentalStreakRecord[] = []
   for (const record of model.records) {
     const previous = initialRecords.get(record.date)
     if (!previous) {
-      await tx.insert(fundamentalStreakDailyRecords).values({
-        userId,
-        recordDate: record.date,
-        status: record.status,
-        resultId: record.resultId ?? null,
-      }).onConflictDoNothing()
+      newRecords.push(record)
       if (record.status === 'frozen') changedToFrozen.push(record)
       continue
     }
     if (previous.status !== record.status) {
-      await tx.update(fundamentalStreakDailyRecords)
-        .set({ status: record.status, resultId: record.resultId ?? previous.resultId ?? null })
-        .where(and(
-          eq(fundamentalStreakDailyRecords.userId, userId),
-          eq(fundamentalStreakDailyRecords.recordDate, record.date),
-        ))
+      changedRecords.push(record)
       if (record.status === 'frozen') changedToFrozen.push(record)
     }
     if (record.status === 'completed' && record.resultId && !previous.resultId) {
@@ -133,6 +125,23 @@ async function persistModel(
         ))
     }
   }
+  if (newRecords.length) {
+    await tx.insert(fundamentalStreakDailyRecords).values(newRecords.map(record => ({
+      userId,
+      recordDate: record.date,
+      status: record.status,
+      resultId: record.resultId ?? null,
+    }))).onConflictDoNothing()
+  }
+  for (const record of changedRecords) {
+    const previous = initialRecords.get(record.date)
+    await tx.update(fundamentalStreakDailyRecords)
+      .set({ status: record.status, resultId: record.resultId ?? previous?.resultId ?? null })
+      .where(and(
+        eq(fundamentalStreakDailyRecords.userId, userId),
+        eq(fundamentalStreakDailyRecords.recordDate, record.date),
+      ))
+  }
 
   const changedMonths = new Set([
     ...Object.keys(initialQuotas),
@@ -141,8 +150,9 @@ async function persistModel(
   for (const month of changedMonths) {
     const current = model.quotas[month] ?? { freezeUsed: 0, restoreUsed: 0 }
     const previous = initialQuotas[month]
+    if (previous?.freezeUsed === current.freezeUsed && previous.restoreUsed === current.restoreUsed) continue
     if (!previous && current.freezeUsed === 0 && current.restoreUsed === 0) continue
-    await ensureMonthlyQuota(tx, userId, month)
+    if (!previous) await ensureMonthlyQuota(tx, userId, month)
     await tx.update(fundamentalStreakMonthlyQuotas)
       .set({ freezeUsed: current.freezeUsed, restoreUsed: current.restoreUsed })
       .where(and(
@@ -151,23 +161,17 @@ async function persistModel(
       ))
   }
 
-  for (const record of changedToFrozen) {
-    await tx.insert(fundamentalStreakTransactions).values({
+  if (changedToFrozen.length) {
+    await tx.insert(fundamentalStreakTransactions).values(changedToFrozen.map(record => ({
       transactionId: randomUUID(),
       userId,
       transactionType: 'freeze_used',
       relatedDate: record.date,
       yearMonth: streakMonth(record.date),
-    }).onConflictDoNothing()
+    }))).onConflictDoNothing()
   }
 
-  const [currentState] = await tx.select().from(fundamentalStreakStates)
-    .where(eq(fundamentalStreakStates.userId, userId)).limit(1)
-  const longestStreak = Math.max(
-    model.longestStreak,
-    model.currentStreak,
-    currentState?.longestStreak ?? 0,
-  )
+  const longestStreak = Math.max(model.longestStreak, model.currentStreak)
   await tx.update(fundamentalStreakStates)
     .set({
       currentStreak: model.currentStreak,
@@ -191,9 +195,6 @@ export async function syncFundamentalStreakCompletion(
   date: string,
   resultId: string,
 ) {
-  const [state] = await tx.select().from(fundamentalStreakStates)
-    .where(eq(fundamentalStreakStates.userId, userId)).for('update').limit(1)
-  if (!state) await tx.insert(fundamentalStreakStates).values({ userId }).onConflictDoNothing()
   const loaded = await loadModel(tx, userId)
   const seeded = seedStreakFromCompletedRecords(loaded.model)
   const reconciled = reconcileMissedStreakDays(seeded, date)

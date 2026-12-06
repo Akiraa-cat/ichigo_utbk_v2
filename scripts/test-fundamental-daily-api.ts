@@ -5,7 +5,14 @@ import { createServer } from 'node:http'
 import { createApp, createError, defineEventHandler, getRequestURL, toNodeListener } from 'h3'
 import type { Server } from 'node:http'
 
-if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is required for Fundamental Daily API tests.')
+function assertTestDatabaseUrl() {
+  const connectionString = process.env.DATABASE_URL
+  if (!connectionString) throw new Error('DATABASE_URL is required for Fundamental Daily API tests.')
+  const databaseName = decodeURIComponent(new URL(connectionString).pathname.slice(1))
+  if (!/test/i.test(databaseName)) throw new Error('Fundamental Daily API tests only run against the TEST database.')
+}
+
+assertTestDatabaseUrl()
 process.env.BETTER_AUTH_SECRET = randomUUID() + randomUUID()
 process.env.BETTER_AUTH_URL = 'http://localhost:3000'
 process.env.NODE_ENV = 'development'
@@ -21,6 +28,7 @@ const [
     fundamentalStreakMonthlyQuotas,
     fundamentalStreakStates,
     fundamentalStreakTransactions,
+    fundamentalQuestionPackages,
   },
   { and, eq, inArray },
   { default: dailyGet },
@@ -33,7 +41,7 @@ const [
   { default: resultGet },
   { default: streakGet },
   { default: streakRestore },
-  { generateFundamentalPackage, getJakartaDate },
+  { getJakartaDate },
   { addStreakDays },
 ] = await Promise.all([
   import('../server/auth'),
@@ -130,6 +138,8 @@ async function main() {
 
   const suffix = randomUUID().replace(/-/g, '').slice(0, 18)
   try {
+    let submitElapsedMs = 0
+    let submitServerTiming = ''
     const owner = await signup(`fd_${suffix.slice(0, 12)}`)
     const other = await signup(`fdo_${suffix.slice(0, 12)}`)
     const dailyResponse = await request('/api/fundamental/daily', 'GET', owner.cookie)
@@ -142,7 +152,16 @@ async function main() {
     }
     assert.equal(daily.questions.length, 50)
     assert.ok(daily.questions.every(question => !('answer' in question) && !('answerType' in question)))
-    const questions = generateFundamentalPackage(daily.date)
+    const [packageRow] = await db.select({ questions: fundamentalQuestionPackages.questions })
+      .from(fundamentalQuestionPackages)
+      .where(eq(fundamentalQuestionPackages.packageDate, daily.date))
+      .limit(1)
+    assert.ok(packageRow, 'the current deterministic package should be stored in the database')
+    const questions = parseStoredJson(packageRow.questions) as Array<{
+      id: string
+      answer: string
+      answerType: 'integer' | 'decimal' | 'fraction'
+    }>
 
     for (const duration of [4, 65, 21]) {
       const invalidDuration = await request('/api/fundamental/sessions', 'POST', owner.cookie, {
@@ -189,13 +208,19 @@ async function main() {
     await db.update(fundamentalDailySessions)
       .set({ answers: completeAnswers })
       .where(eq(fundamentalDailySessions.sessionId, flexible.sessionId))
+    const submitStartedAt = performance.now()
     const completeResponse = await request(`/api/fundamental/sessions/${flexible.sessionId}/submit`, 'POST', owner.cookie, {})
+    submitElapsedMs = performance.now() - submitStartedAt
+    submitServerTiming = completeResponse.headers.get('server-timing') || ''
     assert.equal(completeResponse.status, 200, `flexible submit failed: ${await completeResponse.clone().text()}`)
+    assert.ok(submitServerTiming.includes('transaction;dur='), 'submit should expose server timing metrics')
     const result = await completeResponse.json() as { resultId: string }
     const duplicateSubmit = await request(`/api/fundamental/sessions/${flexible.sessionId}/submit`, 'POST', owner.cookie, {})
     assert.equal((await duplicateSubmit.json() as { resultId: string }).resultId, result.resultId, 'results must be idempotent')
 
+    const resultStartedAt = performance.now()
     const resultResponse = await request(`/api/fundamental/results/${result.resultId}`, 'GET', owner.cookie)
+    const resultApiElapsedMs = performance.now() - resultStartedAt
     const completedResult = await resultResponse.json() as {
       correctCount: number
       incorrectCount: number
@@ -210,6 +235,7 @@ async function main() {
     assert.equal(completedResult.answerDetails.length, 50)
     assert.equal(completedResult.answerDetails[0]?.status, 'incorrect')
     assert.equal((await request(`/api/fundamental/results/${result.resultId}`, 'GET', other.cookie)).status, 404)
+    console.log(`[fundamental-submit-timing] submit_api=${submitElapsedMs.toFixed(1)}ms; server=${submitServerTiming}; result_api=${resultApiElapsedMs.toFixed(1)}ms`)
 
     const challengeStart = await request('/api/fundamental/sessions', 'POST', owner.cookie, { mode: 'challenge' })
     assert.equal(challengeStart.status, 200)
@@ -259,11 +285,23 @@ async function main() {
     assert.equal(resultRows.length, 2, 'repeated submission must not create duplicate results')
 
     const historyResponse = await request('/api/fundamental/history', 'GET', owner.cookie)
-    const history = await historyResponse.json() as { history: unknown[]; statistics: { completedCount: number; averageAccuracy: number; streak: number } }
+    const history = await historyResponse.json() as {
+      history: Array<{ correctCount: number; incorrectCount: number }>
+      statistics: { completedCount: number; averageAccuracy: number; streak: number; totalQuestionsWorked: number }
+      trend: Array<{ resultId: string; accuracy: number; score: number }>
+    }
     assert.equal(history.history.length, 2)
     assert.equal(history.statistics.completedCount, 2)
     assert.equal(history.statistics.averageAccuracy, 50)
     assert.equal(history.statistics.streak, 1)
+    assert.equal(history.statistics.totalQuestionsWorked, history.history.reduce((total, result) => total + result.correctCount + result.incorrectCount, 0))
+    assert.equal(history.trend.length, 2)
+    assert.deepEqual(
+      history.trend.map(point => point.resultId).sort(),
+      (await db.select({ resultId: fundamentalDailyResults.resultId }).from(fundamentalDailyResults)
+        .where(and(eq(fundamentalDailyResults.userId, owner.userId), inArray(fundamentalDailyResults.sessionId, [flexible.sessionId, expiring.sessionId]))))
+        .map(row => row.resultId).sort(),
+    )
 
     const updatedDaily = await request('/api/fundamental/daily', 'GET', owner.cookie)
     assert.ok((await updatedDaily.json() as { completedResult: unknown }).completedResult)

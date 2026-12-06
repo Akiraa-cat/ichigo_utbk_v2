@@ -8,6 +8,7 @@ import {
   scoreFundamentalAnswers,
   validateFundamentalPackage,
 } from '../server/utils/fundamental-daily'
+import { formatFundamentalAnswer } from '../app/utils/fundamentalMath'
 
 const first = generateFundamentalPackage('2026-12-06')
 assert.equal(first.length, FUNDAMENTAL_QUESTION_COUNT)
@@ -20,6 +21,11 @@ assert.deepEqual(
   Array(10).fill(5),
 )
 validateFundamentalPackage(first)
+const mixedFraction = first.find(question => question.categoryKey === 'mixed-fractions')
+assert.ok(mixedFraction?.prompt.includes('\\(') && mixedFraction.prompt.includes('\\frac{'))
+assert.ok(!mixedFraction?.prompt.match(/\d+\s+\d+\/\d+/), 'mixed fractions must not be stored as plain text')
+assert.equal(formatFundamentalAnswer('7/3', 'fraction'), '\\(\\frac{7}{3}\\)')
+assert.equal(formatFundamentalAnswer('2,5', 'decimal'), '\\(2{,}5\\)')
 
 for (let offset = 0; offset < 100; offset++) {
   const date = new Date(Date.UTC(2026, 0, 1 + offset)).toISOString().slice(0, 10)

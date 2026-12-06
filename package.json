@@ -12,8 +12,9 @@
     "build": "nuxt build",
     "preview": "nuxt preview",
     "typecheck": "nuxt typecheck",
-    "test": "tsx scripts/test-vocabulary-enrichment.ts && tsx scripts/test-score-analysis.ts && tsx scripts/test-fundamental-daily.ts && tsx scripts/test-fundamental-streak.ts",
+    "test": "tsx scripts/test-vocabulary-enrichment.ts && tsx scripts/test-score-analysis.ts && tsx scripts/test-fundamental-daily.ts && tsx scripts/test-fundamental-streak.ts && tsx scripts/test-mini-exam.ts",
     "test:fundamental": "tsx scripts/test-fundamental-daily.ts && tsx scripts/test-fundamental-daily-api.ts && tsx scripts/test-fundamental-streak.ts",
+    "test:mini-exam": "tsx scripts/test-mini-exam.ts",
     "test:auth": "tsx scripts/test-authentication.ts",
     "test:checkpoint": "tsx scripts/test-concept-checkpoint.ts && tsx scripts/test-checkpoint-api.ts",
     "test:knowledge-graph": "tsx scripts/test-knowledge-graph.ts",
@@ -26,6 +27,7 @@
     "db:migrate": "drizzle-kit migrate",
     "db:check": "tsx scripts/check-database.ts",
     "db:sync-knowledge-graph": "tsx scripts/sync-knowledge-graph.ts",
+    "db:sync-mini-exam-materials": "tsx scripts/sync-mini-exam-materials.ts",
     "db:import-education-references": "tsx scripts/import-education-references.ts",
     "db:sync-vocabulary-enrichment": "tsx scripts/sync-vocabulary-enrichment.ts",
     "db:import": "tsx scripts/import-google-sheets.ts"

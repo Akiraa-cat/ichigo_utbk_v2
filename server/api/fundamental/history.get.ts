@@ -28,6 +28,12 @@ export default defineEventHandler(async (event) => {
     .orderBy(desc(fundamentalDailyResults.submittedAt))
   const streak = await getFundamentalStreakSnapshot(db, authSession.user.id, getJakartaDate().slice(0, 7))
 
+  const trend = results.slice(0, 30).reverse().map(result => ({
+    resultId: result.resultId,
+    date: result.date,
+    accuracy: result.accuracy,
+    score: result.correctCount,
+  }))
   const categoryStats = new Map<string, { category: string; correct: number; total: number }>()
   for (const result of results) {
     const details = parseFundamentalJson<FundamentalAnswerDetail[]>(result.answerDetails, [])
@@ -44,10 +50,12 @@ export default defineEventHandler(async (event) => {
       completedCount: results.length,
       averageAccuracy: Math.round(results.reduce((total, result) => total + result.accuracy, 0) / results.length * 100) / 100,
       averageDurationSeconds: Math.round(results.reduce((total, result) => total + result.durationSeconds, 0) / results.length),
+      totalQuestionsWorked: results.reduce((total, result) => total + result.correctCount + result.incorrectCount, 0),
       streak: streak.currentStreak,
       bestCategory: bestCategory(categoryStats, 'best'),
       needsWorkCategory: bestCategory(categoryStats, 'needsWork'),
     },
+    trend,
   }
 })
 

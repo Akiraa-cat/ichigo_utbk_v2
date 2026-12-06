@@ -168,6 +168,24 @@ const todaySchedule = computed(() => schedules.value[todayIso.value]?.activities
       </NuxtLink>
     </section>
 
+    <section class="relative overflow-hidden rounded-xl border-2 border-ink bg-surface p-4 manga-shadow sm:flex sm:items-center sm:justify-between sm:gap-5 sm:p-5">
+      <div class="pointer-events-none absolute inset-0 manga-dots opacity-[0.06]" aria-hidden="true" />
+      <div class="relative z-10 min-w-0">
+        <p class="inline-flex items-center gap-1.5 rounded-full border border-ink/20 bg-paper px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-primary">
+          <BookOpen class="h-3.5 w-3.5" aria-hidden="true" /> Misi berkala
+        </p>
+        <h2 class="mt-2 font-condensed text-lg font-bold uppercase leading-tight">Mini Exam</h2>
+        <p class="mt-1 text-xs leading-relaxed text-ink-muted">Latihan misi Fundamental, Intermediate, dan Advanced untuk empat bidang.</p>
+      </div>
+      <NuxtLink
+        to="/mini-exam"
+        class="relative z-10 mt-3 inline-flex min-h-12 w-full shrink-0 items-center justify-center gap-2 rounded-lg border-2 border-ink bg-ink px-5 text-xs font-bold uppercase text-surface manga-shadow-sm transition-transform hover:-translate-y-0.5 sm:mt-0 sm:w-auto"
+      >
+        Lihat Misi
+        <ArrowRight class="h-4 w-4" aria-hidden="true" />
+      </NuxtLink>
+    </section>
+
     <!-- Main 2-column responsive layout -->
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
       <!-- LEFT COLUMN -->

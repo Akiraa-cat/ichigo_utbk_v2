@@ -169,6 +169,27 @@
       "when": 1796580000000,
       "tag": "0023_knowledge_graph_nodes",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1796580000001,
+      "tag": "0024_mini_exam_missions",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1796580000002,
+      "tag": "0025_mini_exam_pre_generation",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1796581833444,
+      "tag": "0026_nappy_ken_ellis",
+      "breakpoints": true
     }
   ]
 }

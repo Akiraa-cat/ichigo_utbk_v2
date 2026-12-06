@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ArrowLeft, CheckCircle2, XCircle } from '@lucide/vue'
 import StreakIndicator from '~/components/fundamental/StreakIndicator.vue'
+import { formatFundamentalAnswer } from '~/utils/fundamentalMath'
 
 interface AnswerDetail {
   questionId: string
@@ -10,6 +11,7 @@ interface AnswerDetail {
   prompt: string
   userAnswer: string
   correctAnswer: string
+  answerType?: 'integer' | 'decimal' | 'fraction'
   status: 'correct' | 'incorrect' | 'unanswered'
   explanation: string
 }
@@ -151,12 +153,12 @@ function statusLabel(status: AnswerDetail['status']) {
               {{ statusLabel(selected.status) }}
             </span>
           </div>
-          <p class="mt-3 text-sm font-semibold leading-relaxed">{{ selected.prompt }}</p>
+          <div class="mt-3 text-sm font-semibold leading-relaxed"><MathText :value="selected.prompt" /></div>
           <dl class="mt-3 grid gap-2 text-sm sm:grid-cols-2">
-            <div><dt class="text-xs font-bold uppercase text-ink-muted">Jawabanmu</dt><dd class="mt-0.5 font-semibold">{{ selected.userAnswer || '— (kosong)' }}</dd></div>
-            <div><dt class="text-xs font-bold uppercase text-ink-muted">Jawaban benar</dt><dd class="mt-0.5 font-semibold">{{ selected.correctAnswer }}</dd></div>
+            <div><dt class="text-xs font-bold uppercase text-ink-muted">Jawabanmu</dt><dd class="mt-0.5 font-semibold"><MathText v-if="selected.userAnswer" :value="formatFundamentalAnswer(selected.userAnswer, selected.answerType)" /><span v-else>— (kosong)</span></dd></div>
+            <div><dt class="text-xs font-bold uppercase text-ink-muted">Jawaban benar</dt><dd class="mt-0.5 font-semibold"><MathText :value="formatFundamentalAnswer(selected.correctAnswer, selected.answerType)" /></dd></div>
           </dl>
-          <p class="mt-3 border-t border-ink/15 pt-3 text-sm leading-relaxed text-ink-muted"><strong class="text-ink">Pembahasan:</strong> {{ selected.explanation }}</p>
+          <div class="mt-3 border-t border-ink/15 pt-3 text-sm leading-relaxed text-ink-muted"><strong class="text-ink">Pembahasan:</strong> <MathText :value="selected.explanation" /></div>
         </section>
       </template>
     </div>

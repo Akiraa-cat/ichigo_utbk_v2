@@ -1,0 +1,2 @@
+ALTER TABLE "mini_exam_missions" DROP CONSTRAINT "mini_exam_missions_status_chk";--> statement-breakpoint
+ALTER TABLE "mini_exam_missions" ADD CONSTRAINT "mini_exam_missions_status_chk" CHECK ("mini_exam_missions"."status" in ('generating', 'prepared', 'available', 'failed'));

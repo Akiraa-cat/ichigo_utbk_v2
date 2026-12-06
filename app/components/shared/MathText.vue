@@ -50,9 +50,12 @@ const segments = computed<Array<ReturnType<typeof tokenizeMateriText>[number] & 
 }
 
 .math-text-equation {
-  display: inline;
+  display: inline-block;
+  min-width: 0;
   max-width: 100%;
   vertical-align: middle;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
 }
 
 .math-text-display {
@@ -62,6 +65,8 @@ const segments = computed<Array<ReturnType<typeof tokenizeMateriText>[number] & 
   font-size: clamp(0.62rem, 3.2cqw, 1rem);
   text-align: center;
   white-space: normal;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
 }
 
 .math-text-display .katex-display {

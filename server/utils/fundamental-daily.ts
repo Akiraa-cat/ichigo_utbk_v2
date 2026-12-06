@@ -1,4 +1,6 @@
-export const FUNDAMENTAL_GENERATOR_VERSION = 1
+import { validateMateriLatex } from './materi-latex'
+
+export const FUNDAMENTAL_GENERATOR_VERSION = 2
 export const FUNDAMENTAL_QUESTION_COUNT = 50
 
 export const FUNDAMENTAL_CATEGORIES = [
@@ -37,6 +39,7 @@ export interface FundamentalAnswerDetail {
   prompt: string
   userAnswer: string
   correctAnswer: string
+  answerType: FundamentalAnswerType
   status: 'correct' | 'incorrect' | 'unanswered'
   explanation: string
 }
@@ -70,6 +73,14 @@ function decimal(value: number) {
 
 function decimalProduct(value: number) {
   return value.toFixed(2).replace(/0+$/, '').replace(/\.$/, '').replace('.', ',')
+}
+
+function inlineMath(expression: string) {
+  return `\\(${expression}\\)`
+}
+
+function latexDecimal(value: string) {
+  return value.replace(',', '{,}')
 }
 
 function formattedNumber(value: number): { answer: string; type: FundamentalAnswerType } {
@@ -113,13 +124,13 @@ export function generateFundamentalPackage(date: string, collisionAttempt = 0): 
     const a = int(random, 12, 72)
     const b = int(random, 4, 28)
     const operation = slot % 4
-    if (operation === 0) questions.push(makeQuestion(date, index, 0, `${a} + ${b} = ?`, String(a + b), 'integer', `${a} ditambah ${b} sama dengan ${a + b}.`))
-    else if (operation === 1) questions.push(makeQuestion(date, index, 0, `${a + b} − ${b} = ?`, String(a), 'integer', `${a + b} dikurangi ${b} sama dengan ${a}.`))
+    if (operation === 0) questions.push(makeQuestion(date, index, 0, inlineMath(`${a}+${b}=?`), String(a + b), 'integer', `Konsep: penjumlahan bilangan bulat. Langkah: ${inlineMath(`${a}+${b}=${a + b}`)}.`))
+    else if (operation === 1) questions.push(makeQuestion(date, index, 0, inlineMath(`${a + b}-${b}=?`), String(a), 'integer', `Konsep: pengurangan bilangan bulat. Langkah: ${inlineMath(`${a + b}-${b}=${a}`)}.`))
     else if (operation === 2) {
       const factor = int(random, 2, 9)
-      questions.push(makeQuestion(date, index, 0, `${b} × ${factor} = ?`, String(b * factor), 'integer', `Kalikan kedua bilangan bulat tersebut: ${b * factor}.`))
+      questions.push(makeQuestion(date, index, 0, inlineMath(`${b}\\times${factor}=?`), String(b * factor), 'integer', `Konsep: perkalian bilangan bulat. Langkah: ${inlineMath(`${b}\\times${factor}=${b * factor}`)}.`))
     }
-    else questions.push(makeQuestion(date, index, 0, `${a} − ${b} = ?`, String(a - b), 'integer', `${a} dikurangi ${b} sama dengan ${a - b}.`))
+    else questions.push(makeQuestion(date, index, 0, inlineMath(`${a}-${b}=?`), String(a - b), 'integer', `Konsep: pengurangan bilangan bulat. Langkah: ${inlineMath(`${a}-${b}=${a - b}`)}.`))
   }
 
   for (let slot = 0; slot < 5; slot++) {
@@ -129,11 +140,11 @@ export function generateFundamentalPackage(date: string, collisionAttempt = 0): 
     const a = int(random, 4, 15)
     const b = int(random, 3, 12)
     const pattern = slot % 5
-    if (pattern === 0) questions.push(makeQuestion(date, index, 1, `${divisor * quotient} ÷ ${divisor} = ?`, String(quotient), 'integer', `${divisor * quotient} dibagi ${divisor} sama dengan ${quotient}.`))
-    else if (pattern === 1) questions.push(makeQuestion(date, index, 1, `${a} × ${b} = ?`, String(a * b), 'integer', `${a} dikali ${b} sama dengan ${a * b}.`))
-    else if (pattern === 2) questions.push(makeQuestion(date, index, 1, `${a + b} − ${a} = ?`, String(b), 'integer', `${a + b} dikurangi ${a} sama dengan ${b}.`))
-    else if (pattern === 3) questions.push(makeQuestion(date, index, 1, `${a} + ${b} × 2 = ?`, String(a + b * 2), 'integer', 'Kerjakan perkalian sebelum penjumlahan.'))
-    else questions.push(makeQuestion(date, index, 1, `(${a} + ${b}) × 2 = ?`, String((a + b) * 2), 'integer', 'Jumlahkan isi kurung, lalu kalikan 2.'))
+    if (pattern === 0) questions.push(makeQuestion(date, index, 1, inlineMath(`${divisor * quotient}\\div${divisor}=?`), String(quotient), 'integer', `Konsep: pembagian sebagai operasi kebalikan perkalian. Langkah: ${inlineMath(`${divisor * quotient}\\div${divisor}=${quotient}`)}.`))
+    else if (pattern === 1) questions.push(makeQuestion(date, index, 1, inlineMath(`${a}\\times${b}=?`), String(a * b), 'integer', `Konsep: perkalian bilangan bulat. Langkah: ${inlineMath(`${a}\\times${b}=${a * b}`)}.`))
+    else if (pattern === 2) questions.push(makeQuestion(date, index, 1, inlineMath(`${a + b}-${a}=?`), String(b), 'integer', `Konsep: urutan operasi dasar. Langkah: ${inlineMath(`${a + b}-${a}=${b}`)}.`))
+    else if (pattern === 3) questions.push(makeQuestion(date, index, 1, inlineMath(`${a}+${b}\\times2=?`), String(a + b * 2), 'integer', `Konsep: urutan operasi (perkalian sebelum penjumlahan). Langkah: ${inlineMath(`${a}+(${b}\\times2)=${a}+${b * 2}=${a + b * 2}`)}.`))
+    else questions.push(makeQuestion(date, index, 1, inlineMath(`(${a}+${b})\\times2=?`), String((a + b) * 2), 'integer', `Konsep: urutan operasi dengan tanda kurung. Langkah: ${inlineMath(`(${a}+${b})\\times2=${a + b}\\times2=${(a + b) * 2}`)}.`))
   }
 
   for (let slot = 0; slot < 5; slot++) {
@@ -142,11 +153,11 @@ export function generateFundamentalPackage(date: string, collisionAttempt = 0): 
     const a = int(random, 2, 12)
     const divisor = int(random, 2, 8)
     const pattern = slot % 5
-    if (pattern === 0) questions.push(makeQuestion(date, index, 2, `Jika x + ${a} = ${x + a}, berapakah x?`, String(x), 'integer', `Kurangi kedua sisi dengan ${a}; x = ${x}.`))
-    else if (pattern === 1) questions.push(makeQuestion(date, index, 2, `Jika ${a}x = ${a * x}, berapakah x?`, String(x), 'integer', `Bagi kedua sisi dengan ${a}; x = ${x}.`))
-    else if (pattern === 2) questions.push(makeQuestion(date, index, 2, `Jika x − ${a} = ${x - a}, berapakah x?`, String(x), 'integer', `Tambahkan ${a} ke kedua sisi; x = ${x}.`))
-    else if (pattern === 3) questions.push(makeQuestion(date, index, 2, `Jika x ÷ ${divisor} = ${x}, berapakah x?`, String(x * divisor), 'integer', `Kalikan kedua sisi dengan ${divisor}; x = ${x * divisor}.`))
-    else questions.push(makeQuestion(date, index, 2, `Jika ${x} + x = ${x * 2}, berapakah x?`, String(x), 'integer', `Dua kali x sama dengan ${x * 2}, jadi x = ${x}.`))
+    if (pattern === 0) questions.push(makeQuestion(date, index, 2, `Jika ${inlineMath(`x+${a}=${x + a}`)}, berapakah ${inlineMath('x')}?`, String(x), 'integer', `Konsep: persamaan linear satu variabel. Kurangi kedua sisi dengan ${inlineMath(String(a))}: ${inlineMath(`x=${x + a}-${a}=${x}`)}.`))
+    else if (pattern === 1) questions.push(makeQuestion(date, index, 2, `Jika ${inlineMath(`${a}x=${a * x}`)}, berapakah ${inlineMath('x')}?`, String(x), 'integer', `Konsep: koefisien mengalikan variabel. Bagi kedua sisi dengan ${inlineMath(String(a))}: ${inlineMath(`x=${a * x}\\div${a}=${x}`)}.`))
+    else if (pattern === 2) questions.push(makeQuestion(date, index, 2, `Jika ${inlineMath(`x-${a}=${x - a}`)}, berapakah ${inlineMath('x')}?`, String(x), 'integer', `Konsep: operasi invers pada persamaan. Tambahkan ${inlineMath(String(a))} ke kedua sisi: ${inlineMath(`x=${x - a}+${a}=${x}`)}.`))
+    else if (pattern === 3) questions.push(makeQuestion(date, index, 2, `Jika ${inlineMath(`x\\div${divisor}=${x}`)}, berapakah ${inlineMath('x')}?`, String(x * divisor), 'integer', `Konsep: operasi invers pada persamaan. Kalikan kedua sisi dengan ${inlineMath(String(divisor))}: ${inlineMath(`x=${x}\\times${divisor}=${x * divisor}`)}.`))
+    else questions.push(makeQuestion(date, index, 2, `Jika ${inlineMath(`${x}+x=${x * 2}`)}, berapakah ${inlineMath('x')}?`, String(x), 'integer', `Konsep: suku sejenis. ${inlineMath(`${x}+x=2x=${x * 2}`)}, sehingga ${inlineMath(`x=${x}`)}.`))
   }
 
   for (let slot = 0; slot < 5; slot++) {
@@ -154,18 +165,18 @@ export function generateFundamentalPackage(date: string, collisionAttempt = 0): 
     const a = int(random, 2, 12)
     const b = int(random, 3, 15)
     const pattern = slot % 5
-    if (pattern === 0) questions.push(makeQuestion(date, index, 3, `${a} × ${b} = ${b} × ?`, String(a), 'integer', 'Sifat komutatif: urutan faktor dapat ditukar.'))
-    else if (pattern === 1) questions.push(makeQuestion(date, index, 3, `${a} + ${b} = ${b} + ?`, String(a), 'integer', 'Sifat komutatif: urutan suku dapat ditukar.'))
-    else if (pattern === 2) questions.push(makeQuestion(date, index, 3, `(${a} + ${b}) + 4 = ${a} + (${b} + ?)`, '4', 'integer', 'Sifat asosiatif: pengelompokan suku dapat diubah.'))
-    else if (pattern === 3) questions.push(makeQuestion(date, index, 3, `(${a} × ${b}) × 2 = ${a} × (${b} × ?)`, '2', 'integer', 'Sifat asosiatif: pengelompokan faktor dapat diubah.'))
-    else questions.push(makeQuestion(date, index, 3, `? + ${a} = ${a} + ${b}`, String(b), 'integer', 'Sifat komutatif penjumlahan: suku yang hilang adalah nilai di sisi lainnya.'))
+    if (pattern === 0) questions.push(makeQuestion(date, index, 3, inlineMath(`${a}\\times${b}=${b}\\times?`), String(a), 'integer', `Konsep: sifat komutatif perkalian. Tukar urutan faktor: ${inlineMath(`${a}\\times${b}=${b}\\times${a}`)}.`))
+    else if (pattern === 1) questions.push(makeQuestion(date, index, 3, inlineMath(`${a}+${b}=${b}+?`), String(a), 'integer', `Konsep: sifat komutatif penjumlahan. Tukar urutan suku: ${inlineMath(`${a}+${b}=${b}+${a}`)}.`))
+    else if (pattern === 2) questions.push(makeQuestion(date, index, 3, inlineMath(`(${a}+${b})+4=${a}+(${b}+?)`), '4', 'integer', `Konsep: sifat asosiatif penjumlahan. Pengelompokan berubah, tetapi suku yang ditambahkan tetap sama: ${inlineMath(`(${a}+${b})+4=${a}+(${b}+4)`)}.`))
+    else if (pattern === 3) questions.push(makeQuestion(date, index, 3, inlineMath(`(${a}\\times${b})\\times2=${a}\\times(${b}\\times?)`), '2', 'integer', `Konsep: sifat asosiatif perkalian. Faktor terakhir tetap ${inlineMath('2')}: ${inlineMath(`(${a}\\times${b})\\times2=${a}\\times(${b}\\times2)`)}.`))
+    else questions.push(makeQuestion(date, index, 3, inlineMath(`?+${a}=${a}+${b}`), String(b), 'integer', `Konsep: sifat komutatif penjumlahan. Nilai yang hilang adalah ${inlineMath(String(b))}, sebab ${inlineMath(`${b}+${a}=${a}+${b}`)}.`))
   }
 
   for (let slot = 0; slot < 5; slot++) {
     const index = questions.length
     const base = [2, 2, 3, 3, 4][slot]!
     const exponent = slot % 2 === 0 ? 2 : 3
-    questions.push(makeQuestion(date, index, 4, `${base}${exponent === 2 ? '²' : '³'} = ?`, String(base ** exponent), 'integer', `${base} dipangkatkan ${exponent} sama dengan ${base ** exponent}.`))
+    questions.push(makeQuestion(date, index, 4, inlineMath(`${base}^{${exponent}}=?`), String(base ** exponent), 'integer', `Konsep: perpangkatan sebagai perkalian berulang. ${inlineMath(`${base}^{${exponent}}=${Array.from({ length: exponent }, () => String(base)).join('\\times')}=${base ** exponent}`)}.`))
   }
 
   for (let slot = 0; slot < 5; slot++) {
@@ -173,7 +184,7 @@ export function generateFundamentalPackage(date: string, collisionAttempt = 0): 
     const base = pick(random, [2, 3, 5, 10] as const)
     const exponent = int(random, 2, 4)
     const value = base ** exponent
-    questions.push(makeQuestion(date, index, 5, `log${base} ${value} = ?`, String(exponent), 'integer', `Karena ${base} pangkat ${exponent} sama dengan ${value}, hasil logaritmanya ${exponent}.`))
+    questions.push(makeQuestion(date, index, 5, inlineMath(`\\log_{${base}}(${value})=?`), String(exponent), 'integer', `Konsep: logaritma adalah eksponen. Karena ${inlineMath(`${base}^{${exponent}}=${value}`)}, maka ${inlineMath(`\\log_{${base}}(${value})=${exponent}`)}.`))
   }
 
   for (let slot = 0; slot < 5; slot++) {
@@ -181,7 +192,16 @@ export function generateFundamentalPackage(date: string, collisionAttempt = 0): 
     const whole = int(random, 1, 4)
     const denominator = int(random, 3, 8)
     const numerator = int(random, 1, denominator - 1)
-    questions.push(makeQuestion(date, index, 6, `${whole} ${numerator}/${denominator} = …/${denominator}`, String(whole * denominator + numerator) + `/${denominator}`, 'fraction', `Pecahan biasa: ${whole} × ${denominator} + ${numerator} = ${whole * denominator + numerator}, jadi ${whole * denominator + numerator}/${denominator}.`))
+    const improperNumerator = whole * denominator + numerator
+    questions.push(makeQuestion(
+      date,
+      index,
+      6,
+      inlineMath(`${whole}\\frac{${numerator}}{${denominator}}=\\frac{?}{${denominator}}`),
+      `${improperNumerator}/${denominator}`,
+      'fraction',
+      `Konsep: ubah pecahan campuran menjadi pecahan biasa. Kalikan bilangan bulat dengan penyebut, lalu tambahkan pembilang: ${inlineMath(`${whole}\\times${denominator}+${numerator}=${improperNumerator}`)}. Jadi ${inlineMath(`${whole}\\frac{${numerator}}{${denominator}}=\\frac{${improperNumerator}}{${denominator}}`)}.`,
+    ))
   }
 
   for (let slot = 0; slot < 5; slot++) {
@@ -189,7 +209,9 @@ export function generateFundamentalPackage(date: string, collisionAttempt = 0): 
     const a = int(random, 12, 45)
     const b = int(random, 12, 45)
     const product = decimalProduct(a * b / 100)
-    questions.push(makeQuestion(date, index, 7, `${decimal(a / 10)} × ${decimal(b / 10)} = ?`, product, 'decimal', `Kalikan tanpa koma, lalu letakkan dua angka desimal pada hasil: ${product}.`))
+    const leftDecimal = decimal(a / 10)
+    const rightDecimal = decimal(b / 10)
+    questions.push(makeQuestion(date, index, 7, inlineMath(`${latexDecimal(leftDecimal)}\\times${latexDecimal(rightDecimal)}=?`), product, 'decimal', `Konsep: perkalian desimal. ${inlineMath(`\\frac{${a}}{10}\\times\\frac{${b}}{10}=\\frac{${a * b}}{100}=${latexDecimal(product)}`)}.`))
   }
 
   for (let slot = 0; slot < 5; slot++) {
@@ -197,7 +219,7 @@ export function generateFundamentalPackage(date: string, collisionAttempt = 0): 
     const percent = pick(random, [10, 20, 25, 50] as const)
     const amount = int(random, 2, 20) * 10
     const result = formattedNumber(percent * amount / 100)
-    questions.push(makeQuestion(date, index, 8, `${percent}% × ${amount} = ?`, result.answer, result.type, `${percent}% sama dengan ${percent / 100}; hasilnya ${result.answer}.`))
+    questions.push(makeQuestion(date, index, 8, inlineMath(`${percent}\\%\\times${amount}=?`), result.answer, result.type, `Konsep: ubah persen menjadi pecahan per seratus. ${inlineMath(`${percent}\\%\\times${amount}=\\frac{${percent}}{100}\\times${amount}=${latexDecimal(result.answer)}`)}.`))
   }
 
   for (let slot = 0; slot < 5; slot++) {
@@ -205,12 +227,12 @@ export function generateFundamentalPackage(date: string, collisionAttempt = 0): 
     const start = int(random, 1, 8)
     if (slot % 2 === 0) {
       const step = int(random, 2, 9)
-      const values = Array.from({ length: 4 }, (_, i) => start + i * step).join(', ')
-      questions.push(makeQuestion(date, index, 9, `${values}, … Suku berikutnya?`, String(start + 4 * step), 'integer', `Pola bertambah ${step}; suku berikutnya adalah ${start + 4 * step}.`))
+      const values = Array.from({ length: 4 }, (_, i) => start + i * step).join(',')
+      questions.push(makeQuestion(date, index, 9, `${inlineMath(`${values},\\ldots`)} Suku berikutnya?`, String(start + 4 * step), 'integer', `Konsep: barisan aritmetika dengan beda ${inlineMath(String(step))}. Tambahkan beda ke suku terakhir: ${inlineMath(`${start + 3 * step}+${step}=${start + 4 * step}`)}.`))
     } else {
       const ratio = int(random, 2, 4)
-      const values = Array.from({ length: 4 }, (_, i) => start * ratio ** i).join(', ')
-      questions.push(makeQuestion(date, index, 9, `${values}, … Suku berikutnya?`, String(start * ratio ** 4), 'integer', `Pola dikali ${ratio}; suku berikutnya adalah ${start * ratio ** 4}.`))
+      const values = Array.from({ length: 4 }, (_, i) => start * ratio ** i).join(',')
+      questions.push(makeQuestion(date, index, 9, `${inlineMath(`${values},\\ldots`)} Suku berikutnya?`, String(start * ratio ** 4), 'integer', `Konsep: barisan geometri dengan rasio ${inlineMath(String(ratio))}. Kalikan suku terakhir dengan rasio: ${inlineMath(`${start * ratio ** 3}\\times${ratio}=${start * ratio ** 4}`)}.`))
     }
   }
 
@@ -225,13 +247,30 @@ export function generateFundamentalPackage(date: string, collisionAttempt = 0): 
   return questions
 }
 
-export function validateFundamentalPackage(questions: FundamentalQuestion[]) {
+export function validateFundamentalPackage(
+  questions: FundamentalQuestion[],
+  { requireLatex = true, validateLatex = true }: { requireLatex?: boolean; validateLatex?: boolean } = {},
+) {
   if (questions.length !== FUNDAMENTAL_QUESTION_COUNT) throw new Error('Paket Fundamental Daily harus memiliki tepat 50 soal.')
   const counts = new Map<string, number>()
   const prompts = new Set<string>()
   questions.forEach((question, index) => {
     if (question.index !== index + 1 || !question.prompt.trim() || !question.explanation.trim()) {
       throw new Error(`Soal Fundamental Daily nomor ${index + 1} tidak valid.`)
+    }
+    if (requireLatex) {
+      if (!question.prompt.includes('\\(') && !question.prompt.includes('\\[')) {
+        throw new Error(`Soal Fundamental Daily nomor ${index + 1} belum menggunakan LaTeX.`)
+      }
+      if (validateLatex) {
+        const latexErrors = [
+          ...validateMateriLatex(question.prompt),
+          ...validateMateriLatex(question.explanation),
+        ]
+        if (latexErrors.length) {
+          throw new Error(`Konten matematika soal Fundamental Daily nomor ${index + 1} tidak valid.`)
+        }
+      }
     }
     counts.set(question.categoryKey, (counts.get(question.categoryKey) ?? 0) + 1)
     const prompt = question.prompt.replace(/\s+/g, ' ').trim().toLowerCase()
@@ -309,6 +348,7 @@ export function scoreFundamentalAnswers(questions: FundamentalQuestion[], answer
       prompt: question.prompt,
       userAnswer,
       correctAnswer: question.answer,
+      answerType: question.answerType,
       status,
       explanation: question.explanation,
     }

@@ -13,6 +13,7 @@ function isRouteActive(path) {
   return route.path === path || route.path.startsWith(`${path}/`)
 }
 const isActive = computed(() => isRouteActive('/kalkulator') ||
+  isRouteActive('/mini-exam') ||
   isRouteActive('/data') ||
   isRouteActive('/vocabularies') ||
   isRouteActive('/kata-baku') ||
@@ -101,6 +102,17 @@ onBeforeUnmount(() => {
         class="absolute z-[60] min-w-max rounded-xl border-2 border-ink bg-surface p-1.5 shadow-[3px_4px_0_rgba(23,23,23,.22)]"
         @keydown="handleMenuKeydown"
       >
+        <NuxtLink
+          to="/mini-exam"
+          role="menuitem"
+          :aria-current="isRouteActive('/mini-exam') ? 'page' : undefined"
+          :class="isRouteActive('/mini-exam') ? 'bg-manga-red-soft text-manga-red-dark' : 'text-ink hover:bg-manga-red-soft'"
+          class="flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-sm font-bold transition-colors focus-visible:bg-manga-red-soft focus-visible:outline-none"
+          @click="isOpen = false"
+        >
+          <BookOpen class="h-4 w-4 text-primary" />
+          Mini Exam
+        </NuxtLink>
         <NuxtLink
           to="/data"
           role="menuitem"

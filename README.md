@@ -45,6 +45,7 @@ Schema and connectivity commands:
 | `npm run db:migrate` | Apply committed Drizzle migrations |
 | `npm run db:check` | Verify connection and migration history without printing credentials |
 | `npm run db:sync-knowledge-graph` | Validate and transactionally upsert `docs/nodes_update.json` |
+| `npm run db:sync-mini-exam-materials` | Validate and sync `docs/mini-exam.json` without deleting historical materials |
 | `npm run db:sync-vocabulary-enrichment` | Audit enrichment completeness without changing data |
 | `npm run db:sync-vocabulary-enrichment -- --apply` | Resume incremental Gemini enrichment for incomplete English vocabulary |
 | `npm run db:import -- --file <export.xlsx>` | Read-only source audit / import dry run |
@@ -163,6 +164,65 @@ Failed deliveries are logged and retried after a one-minute backoff. Database
 idempotency keys prevent duplicate delivery when the external scheduler calls
 the endpoint repeatedly. A response with `"busy": true` means another
 invocation holds the scheduler lease; it did not process a batch.
+
+## Mini Exam
+
+`docs/mini-exam.json` is the source of truth for Mini Exam materials. It
+currently contains 213 records across Bahasa Indonesia, Bahasa Inggris,
+Matematika, and Logika, with Fundamental, Intermediate, and Advanced tiers.
+Descriptions, material relationships, and a separate material-complexity field
+are not present in the source; the feature does not invent or silently add
+materials.
+
+Mini Exam stores versioned material snapshots, generated questions, mission
+question relationships, user attempts, and answers in PostgreSQL. `tier`
+identifies the material's level, `difficulty` is stored independently on every
+question, and `target_questions` plus `drill_mix` cap the question-bank
+inventory rather than setting a mission's question count. Since the source does
+not define a separate difficulty scale for `drill_mix`, its `fundamental`,
+`intermediate`, and `advanced` inventory buckets are conservatively mapped to
+easy, medium, and hard question difficulties. Native mission composition uses
+five questions per selected Fundamental material, four per Intermediate
+material, and two per Advanced material; each mission selects at most five
+native materials and can add up to three lower-tier questions per eligible
+source tier. Reuse shortages are recorded on the mission rather than filled
+with duplicate questions. The resulting package never exceeds 30 questions.
+
+Fundamental and Intermediate missions are scheduled weekly from the fixed
+December 7, 2026 anchor; Advanced missions are scheduled every other Monday
+from that same anchor. Fundamental deadlines fall on Wednesday at 23:59 WIB,
+Intermediate deadlines seven days after publication at 23:59 WIB, and Advanced
+deadlines fourteen days after publication at 23:59 WIB. Deadlines, overdue
+labels, and displayed times use `Asia/Jakarta`. Between Sunday 23:00 and
+midnight WIB, the publisher prepares the next Monday's scheduled missions.
+Prepared packages remain hidden from user APIs until their publication time;
+the status changes atomically only after the complete package is ready. If the
+current cycle is not ready at publication time, its date stays visible as
+`Segera Datang`; the folder does not replace it with a later cycle. The publisher
+is idempotent and processes at most one mission per scheduler
+invocation, so keep the existing external five-minute
+`POST /api/notifications/run` job active; it runs Mini Exam publishing alongside
+notification delivery. Mission generation uses the existing Gemini provider
+configuration (`GEMINI_API_KEY`, with the optional existing backup key),
+validates five-option structure, explanations, and mathematical LaTeX before
+publication, and retries failed generation after 15 minutes. A valid published
+package is immutable across refreshes.
+
+The Mini Exam landing page lists the four domains and a single global history
+entry. Domain pages provide an ALL/level filter and Card/List presentation.
+History contains saved attempts only; repeating a mission creates a separate
+attempt, and earlier results remain available.
+
+After applying migrations to the TEST database, sync the source materials:
+
+```text
+npm run db:migrate
+npm run db:sync-mini-exam-materials
+```
+
+The sync command refuses database names that do not contain `test`; it uses
+only `DATABASE_URL`. Keep `ORIGINAL_DATABASE_URL` out of migrations, scripts,
+and tests.
 
 ## Legacy source and backups
 

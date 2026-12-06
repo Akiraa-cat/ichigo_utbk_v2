@@ -23,7 +23,12 @@ export async function ensureFundamentalPackage(db: Database, date: string) {
   const [existing] = await db.select().from(fundamentalQuestionPackages)
     .where(eq(fundamentalQuestionPackages.packageDate, date))
     .limit(1)
-  if (existing) return { packageId: existing.packageId, questions: packageQuestions(existing.questions, date) }
+  if (existing) {
+    return {
+      packageId: existing.packageId,
+      questions: packageQuestions(existing.questions, date, existing.generatorVersion),
+    }
+  }
 
   const questions = generateFundamentalPackage(date)
   await db.insert(fundamentalQuestionPackages).values({
@@ -38,12 +43,18 @@ export async function ensureFundamentalPackage(db: Database, date: string) {
     .where(eq(fundamentalQuestionPackages.packageDate, date))
     .limit(1)
   if (!stored) throw new Error('Paket Fundamental Daily gagal disimpan.')
-  return { packageId: stored.packageId, questions: packageQuestions(stored.questions, date) }
+  return {
+    packageId: stored.packageId,
+    questions: packageQuestions(stored.questions, date, stored.generatorVersion),
+  }
 }
 
-function packageQuestions(value: unknown, date: string): FundamentalQuestion[] {
+function packageQuestions(value: unknown, date: string, generatorVersion: number): FundamentalQuestion[] {
   const questions = parseFundamentalJson<FundamentalQuestion[] | null>(value, null)
   if (!questions) throw new Error(`Paket Fundamental Daily ${date} tidak dapat dibaca.`)
-  validateFundamentalPackage(questions)
+  validateFundamentalPackage(questions, {
+    requireLatex: generatorVersion >= FUNDAMENTAL_GENERATOR_VERSION,
+    validateLatex: false,
+  })
   return questions
 }

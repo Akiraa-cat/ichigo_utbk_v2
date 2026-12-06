@@ -17,6 +17,7 @@ interface Stats {
   completedCount: number
   averageAccuracy: number
   averageDurationSeconds: number
+  totalQuestionsWorked: number
   streak: number
   bestCategory: { category: string; accuracy: number; attempts: number } | null
   needsWorkCategory: { category: string; accuracy: number; attempts: number } | null
@@ -26,13 +27,25 @@ definePageMeta({ layout: 'default' })
 
 const history = ref<HistoryEntry[]>([])
 const statistics = ref<Stats | null>(null)
+const trend = ref<Array<{ resultId: string; date: string; accuracy: number; score: number }>>([])
 const errorMessage = ref('')
+const chartPoints = computed(() => trend.value.map((item, index) => {
+  const x = trend.value.length < 2 ? 0 : index * 300 / (trend.value.length - 1) + 10
+  const y = 100 - item.accuracy
+  return { ...item, x, y }
+}))
+const chartPolyline = computed(() => chartPoints.value.map(point => `${point.x},${point.y}`).join(' '))
 
 onMounted(async () => {
   try {
-    const data = await $fetch<{ history: HistoryEntry[]; statistics: Stats | null }>('/api/fundamental/history')
+    const data = await $fetch<{
+      history: HistoryEntry[]
+      statistics: Stats | null
+      trend: Array<{ resultId: string; date: string; accuracy: number; score: number }>
+    }>('/api/fundamental/history')
     history.value = data.history
     statistics.value = data.statistics
+    trend.value = data.trend
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : 'Riwayat latihan tidak dapat dimuat.'
   }
@@ -67,7 +80,7 @@ function durationLabel(seconds: number) {
         <NuxtLink to="/fundamental" class="ml-1 font-bold text-primary underline">Mulai latihan</NuxtLink>
       </p>
       <template v-else-if="statistics">
-        <section class="mt-6 grid grid-cols-2 gap-2 sm:grid-cols-4" aria-label="Statistik latihan">
+        <section class="mt-6 grid grid-cols-2 gap-2 sm:grid-cols-5" aria-label="Statistik latihan">
           <div class="border-2 border-ink bg-surface p-3">
             <p class="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wide text-ink-muted"><ChartNoAxesColumn class="h-3.5 w-3.5" /> Selesai</p>
             <p class="mt-1 font-bebas text-3xl leading-none">{{ statistics.completedCount }}</p>
@@ -84,6 +97,10 @@ function durationLabel(seconds: number) {
             <p class="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wide text-ink-muted"><Clock3 class="h-3.5 w-3.5" /> Durasi rata-rata</p>
             <p class="mt-1 font-bebas text-3xl leading-none">{{ durationLabel(statistics.averageDurationSeconds) }}</p>
           </div>
+          <div class="border-2 border-ink bg-surface p-3">
+            <p class="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wide text-ink-muted"><Target class="h-3.5 w-3.5" /> Soal terjawab</p>
+            <p class="mt-1 font-bebas text-3xl leading-none">{{ statistics.totalQuestionsWorked }}</p>
+          </div>
         </section>
 
         <section class="mt-3 grid gap-2 sm:grid-cols-2">
@@ -98,6 +115,31 @@ function durationLabel(seconds: number) {
         </section>
 
         <section class="mt-8" aria-labelledby="history-title">
+          <div v-if="chartPoints.length > 1" class="mb-6 border-2 border-ink bg-surface p-4">
+            <h2 class="font-condensed text-xl font-bold uppercase">Tren Akurasi</h2>
+            <p class="mt-1 text-xs text-ink-muted">Maksimal 30 latihan terakhir, diurutkan dari lama ke terbaru.</p>
+            <svg class="mt-3 block h-auto w-full overflow-visible" viewBox="0 0 320 110" role="img" aria-label="Grafik tren akurasi Fundamental Daily">
+              <line x1="10" y1="0" x2="310" y2="0" stroke="currentColor" stroke-opacity=".15" />
+              <line x1="10" y1="50" x2="310" y2="50" stroke="currentColor" stroke-opacity=".15" />
+              <line x1="10" y1="100" x2="310" y2="100" stroke="currentColor" stroke-opacity=".15" />
+              <polyline :points="chartPolyline" fill="none" stroke="currentColor" stroke-width="2.5" class="text-primary" />
+              <circle
+                v-for="point in chartPoints"
+                :key="point.resultId"
+                :cx="point.x"
+                :cy="point.y"
+                r="3.5"
+                fill="currentColor"
+                class="text-primary"
+              >
+                <title>{{ dateLabel(point.date) }} · {{ point.accuracy }}% akurasi · {{ point.score }}/50 benar</title>
+              </circle>
+            </svg>
+            <div class="mt-1 flex justify-between text-[10px] text-ink-muted">
+              <span>{{ dateLabel(chartPoints[0]!.date) }}</span>
+              <span>{{ dateLabel(chartPoints[chartPoints.length - 1]!.date) }}</span>
+            </div>
+          </div>
           <h2 id="history-title" class="font-condensed text-2xl font-bold uppercase">Latihan sebelumnya</h2>
           <ul class="mt-3 divide-y divide-ink/15 border-y border-ink/20">
             <li v-for="item in history" :key="item.resultId">

@@ -33,10 +33,11 @@ export interface CheckpointGeminiRequestOptions {
   sleepImpl?: (milliseconds: number) => Promise<void>
   timeoutMs?: number
   maxAttempts?: number
+  responseSchema?: Record<string, unknown>
 }
 
-const DEFAULT_TIMEOUT_MS = 45_000
-const DEFAULT_MAX_ATTEMPTS = 2
+const DEFAULT_TIMEOUT_MS = 120_000
+const DEFAULT_MAX_ATTEMPTS = 3
 const DEFAULT_RETRY_DELAY_MS = 400
 
 function sleep(milliseconds: number) {
@@ -90,7 +91,12 @@ export async function requestCheckpointGemini(
           signal: controller.signal,
           body: JSON.stringify({
             contents: [{ parts: [{ text: prompt }] }],
-            generationConfig: { responseMimeType: 'application/json', temperature: 0.15, maxOutputTokens: 8192 },
+            generationConfig: {
+              responseMimeType: 'application/json',
+              temperature: 0.15,
+              maxOutputTokens: 8192,
+              ...(options.responseSchema ? { responseSchema: options.responseSchema } : {}),
+            },
           }),
         },
       )

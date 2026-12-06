@@ -68,7 +68,7 @@ async function handleMusicToggle() {
             ICHIGO UTBK
           </span>
           <span class="text-[10px] text-ink-muted font-bold uppercase tracking-wider mt-0.5">
-            {{ currentRoute.path.startsWith('/fundamental') ? 'Fundamental Daily' : route.type === 'settings' ? 'Pengaturan' : route.type === 'calculator' ? 'Kalkulator' : route.type === 'kata_baku' ? 'Kata Baku' : route.type === 'vocabulary' || route.type === 'vocabulary_form' ? 'Vocabulary' : route.type.startsWith('note_') || currentRoute.path.startsWith('/memori') ? 'Memori Kesalahan' : route.type === 'study_form' ? 'Sesi Belajar' : route.type === 'tryout_form' ? 'Input Nilai' : tabLabels[activeTab] }}
+            {{ currentRoute.path.startsWith('/mini-exam') ? 'Mini Exam' : currentRoute.path.startsWith('/fundamental') ? 'Fundamental Daily' : route.type === 'settings' ? 'Pengaturan' : route.type === 'calculator' ? 'Kalkulator' : route.type === 'kata_baku' ? 'Kata Baku' : route.type === 'vocabulary' || route.type === 'vocabulary_form' ? 'Vocabulary' : route.type.startsWith('note_') || currentRoute.path.startsWith('/memori') ? 'Memori Kesalahan' : route.type === 'study_form' ? 'Sesi Belajar' : route.type === 'tryout_form' ? 'Input Nilai' : tabLabels[activeTab] }}
           </span>
         </div>
         <span class="hidden sm:inline-block text-[10px] px-1.5 py-0.5 bg-manga-red-soft text-manga-red-dark font-bold tracking-wider rounded uppercase border border-primary/20">

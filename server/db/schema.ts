@@ -675,6 +675,159 @@ export const fundamentalStreakTransactions = pgTable('fundamental_streak_transac
   index('fundamental_streak_transactions_user_created_idx').on(table.userId, table.createdAt),
 ])
 
+export const miniExamMaterials = pgTable('mini_exam_materials', {
+  materialId: text('material_id').primaryKey(),
+  domain: text('domain').notNull(),
+  subCategory: text('sub_category').notNull(),
+  title: text('title').notNull(),
+  tier: text('tier').notNull(),
+  priority: text('priority').notNull(),
+  targetQuestions: integer('target_questions').notNull(),
+  drillMix: jsonb('drill_mix').$type<Record<'fundamental' | 'intermediate' | 'advanced', number>>().notNull(),
+  isCurrentSource: boolean('is_current_source').notNull().default(true),
+  sourceVersion: integer('source_version').notNull().default(1),
+  createdAt: createdAt().notNull().defaultNow(),
+  updatedAt: updatedAt().notNull().defaultNow(),
+}, table => [
+  check('mini_exam_materials_tier_chk', sql`${table.tier} in ('fundamental', 'intermediate', 'advanced')`),
+  check('mini_exam_materials_priority_chk', sql`${table.priority} in ('core', 'high', 'very_high')`),
+  check('mini_exam_materials_target_chk', sql`${table.targetQuestions} > 0`),
+  index('mini_exam_materials_domain_tier_idx').on(table.domain, table.tier, table.isCurrentSource),
+])
+
+export const miniExamMissions = pgTable('mini_exam_missions', {
+  missionId: text('mission_id').primaryKey(),
+  periodKey: text('period_key').notNull().unique(),
+  level: text('level').notNull(),
+  domain: text('domain').notNull(),
+  periodStart: date('period_start', { mode: 'string' }).notNull(),
+  availableAt: timestamp('available_at', { withTimezone: true, mode: 'date' }).notNull(),
+  deadlineAt: timestamp('deadline_at', { withTimezone: true, mode: 'date' }).notNull(),
+  status: text('status').notNull(),
+  questionCount: integer('question_count').notNull().default(0),
+  reuseNotes: jsonb('reuse_notes').$type<Array<{ sourceTier: string; requested: number; included: number }>>().notNull().default([]),
+  generationVersion: integer('generation_version').notNull(),
+  generationStartedAt: timestamp('generation_started_at', { withTimezone: true, mode: 'date' }),
+  retryAfterAt: timestamp('retry_after_at', { withTimezone: true, mode: 'date' }),
+  publishedAt: timestamp('published_at', { withTimezone: true, mode: 'date' }),
+  errorMessage: text('error_message'),
+  createdAt: createdAt().notNull().defaultNow(),
+  updatedAt: updatedAt().notNull().defaultNow(),
+}, table => [
+  check('mini_exam_missions_level_chk', sql`${table.level} in ('fundamental', 'intermediate', 'advanced')`),
+  check('mini_exam_missions_status_chk', sql`${table.status} in ('generating', 'prepared', 'available', 'failed')`),
+  check('mini_exam_missions_question_count_chk', sql`${table.questionCount} >= 0 and ${table.questionCount} <= 30`),
+  check('mini_exam_missions_deadline_chk', sql`${table.deadlineAt} > ${table.availableAt}`),
+  index('mini_exam_missions_level_domain_period_idx').on(table.level, table.domain, table.periodStart),
+  index('mini_exam_missions_status_period_idx').on(table.status, table.periodStart),
+])
+
+export const miniExamMissionMaterials = pgTable('mini_exam_mission_materials', {
+  missionId: text('mission_id').notNull().references(() => miniExamMissions.missionId, { onDelete: 'cascade', onUpdate: 'cascade' }),
+  materialId: text('material_id').notNull().references(() => miniExamMaterials.materialId, { onDelete: 'restrict', onUpdate: 'cascade' }),
+  questionCount: integer('question_count').notNull(),
+  position: integer('position').notNull(),
+  materialSnapshot: jsonb('material_snapshot').$type<{
+    materialId: string
+    domain: string
+    subCategory: string
+    title: string
+    tier: string
+    priority: string
+    targetQuestions: number
+    sourceVersion: number
+  }>().notNull(),
+}, table => [
+  primaryKey({ columns: [table.missionId, table.materialId], name: 'mini_exam_mission_materials_pk' }),
+  uniqueIndex('mini_exam_mission_materials_position_uq').on(table.missionId, table.position),
+  check('mini_exam_mission_materials_count_chk', sql`${table.questionCount} > 0`),
+  index('mini_exam_mission_materials_material_idx').on(table.materialId),
+])
+
+export const miniExamQuestionBank = pgTable('mini_exam_question_bank', {
+  questionId: text('question_id').primaryKey(),
+  materialId: text('material_id').notNull().references(() => miniExamMaterials.materialId, { onDelete: 'restrict', onUpdate: 'cascade' }),
+  sourceTier: text('source_tier').notNull(),
+  difficulty: text('difficulty').notNull(),
+  question: text('question').notNull(),
+  options: jsonb('options').$type<Array<{ id: 'A' | 'B' | 'C' | 'D' | 'E'; text: string }>>().notNull(),
+  correctOption: text('correct_option').notNull(),
+  concept: text('concept').notNull(),
+  explanation: text('explanation').notNull(),
+  distractorRationales: jsonb('distractor_rationales').$type<Record<string, string>>().notNull(),
+  sourceVersion: integer('source_version').notNull(),
+  contentHash: text('content_hash').notNull(),
+  createdAt: createdAt().notNull().defaultNow(),
+}, table => [
+  check('mini_exam_question_bank_tier_chk', sql`${table.sourceTier} in ('fundamental', 'intermediate', 'advanced')`),
+  check('mini_exam_question_bank_difficulty_chk', sql`${table.difficulty} in ('easy', 'medium', 'hard')`),
+  check('mini_exam_question_bank_correct_option_chk', sql`${table.correctOption} in ('A', 'B', 'C', 'D', 'E')`),
+  uniqueIndex('mini_exam_question_bank_material_version_hash_uq')
+    .on(table.materialId, table.sourceVersion, table.contentHash),
+  index('mini_exam_question_bank_material_difficulty_idx').on(table.materialId, table.difficulty),
+  index('mini_exam_question_bank_source_tier_idx').on(table.sourceTier, table.materialId),
+])
+
+export const miniExamMissionQuestions = pgTable('mini_exam_mission_questions', {
+  missionId: text('mission_id').notNull().references(() => miniExamMissions.missionId, { onDelete: 'cascade', onUpdate: 'cascade' }),
+  questionId: text('question_id').notNull().references(() => miniExamQuestionBank.questionId, { onDelete: 'restrict', onUpdate: 'cascade' }),
+  position: integer('position').notNull(),
+  isReused: boolean('is_reused').notNull().default(false),
+}, table => [
+  primaryKey({ columns: [table.missionId, table.questionId], name: 'mini_exam_mission_questions_pk' }),
+  uniqueIndex('mini_exam_mission_questions_position_uq').on(table.missionId, table.position),
+  check('mini_exam_mission_questions_position_chk', sql`${table.position} between 1 and 30`),
+  index('mini_exam_mission_questions_question_idx').on(table.questionId),
+])
+
+export const miniExamAttempts = pgTable('mini_exam_attempts', {
+  attemptId: text('attempt_id').primaryKey(),
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade', onUpdate: 'cascade' }),
+  missionId: text('mission_id').notNull().references(() => miniExamMissions.missionId, { onDelete: 'restrict', onUpdate: 'cascade' }),
+  status: text('status').notNull(),
+  startedAt: timestamp('started_at', { withTimezone: true, mode: 'date' }).notNull(),
+  submittedAt: timestamp('submitted_at', { withTimezone: true, mode: 'date' }),
+  durationSeconds: integer('duration_seconds'),
+  score: real('score'),
+  correctCount: integer('correct_count'),
+  incorrectCount: integer('incorrect_count'),
+  accuracy: real('accuracy'),
+}, table => [
+  uniqueIndex('mini_exam_attempts_user_mission_in_progress_uq')
+    .on(table.userId, table.missionId)
+    .where(sql`${table.status} = 'in_progress'`),
+  uniqueIndex('mini_exam_attempts_id_mission_uq').on(table.attemptId, table.missionId),
+  index('mini_exam_attempts_user_submitted_idx').on(table.userId, table.submittedAt),
+  check('mini_exam_attempts_status_chk', sql`${table.status} in ('in_progress', 'completed')`),
+  check('mini_exam_attempts_result_chk', sql`
+    (${table.status} = 'in_progress' and ${table.submittedAt} is null and ${table.score} is null)
+    or (${table.status} = 'completed' and ${table.submittedAt} is not null and ${table.durationSeconds} >= 0
+      and ${table.score} between 0 and 100 and ${table.correctCount} >= 0 and ${table.incorrectCount} >= 0
+      and ${table.accuracy} between 0 and 100)
+  `),
+])
+
+export const miniExamAnswers = pgTable('mini_exam_answers', {
+  answerId: text('answer_id').primaryKey(),
+  attemptId: text('attempt_id').notNull().references(() => miniExamAttempts.attemptId, { onDelete: 'cascade', onUpdate: 'cascade' }),
+  questionId: text('question_id').notNull().references(() => miniExamQuestionBank.questionId, { onDelete: 'restrict', onUpdate: 'cascade' }),
+  selectedOption: text('selected_option').notNull(),
+  isCorrect: boolean('is_correct'),
+  createdAt: createdAt().notNull().defaultNow(),
+  updatedAt: updatedAt().notNull().defaultNow(),
+}, table => [
+  uniqueIndex('mini_exam_answers_attempt_question_uq').on(table.attemptId, table.questionId),
+  check('mini_exam_answers_option_chk', sql`${table.selectedOption} in ('A', 'B', 'C', 'D', 'E')`),
+  index('mini_exam_answers_attempt_idx').on(table.attemptId),
+])
+
+export const miniExamSchedulerState = pgTable('mini_exam_scheduler_state', {
+  stateKey: text('state_key').primaryKey(),
+  anchorMonday: date('anchor_monday', { mode: 'string' }).notNull(),
+  createdAt: createdAt().notNull().defaultNow(),
+  updatedAt: updatedAt().notNull().defaultNow(),
+})
+
 export const knowledgeGraphNodes = pgTable('knowledge_graph_nodes', {
   nodeId: text('node_id').primaryKey(),
   parentId: text('parent_id'),
@@ -844,6 +997,14 @@ export const schema = {
   materiDrafts,
   conceptCheckpointAttempts,
   conceptMastery,
+  miniExamMaterials,
+  miniExamMissions,
+  miniExamMissionMaterials,
+  miniExamQuestionBank,
+  miniExamMissionQuestions,
+  miniExamAttempts,
+  miniExamAnswers,
+  miniExamSchedulerState,
   knowledgeGraphNodes,
   fundamentalQuestionPackages,
   fundamentalDailySessions,

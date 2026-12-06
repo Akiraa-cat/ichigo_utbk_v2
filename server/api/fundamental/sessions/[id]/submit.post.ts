@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { and, eq } from 'drizzle-orm'
-import { createError, defineEventHandler, getRouterParam, readBody } from 'h3'
+import { createError, defineEventHandler, getRouterParam, readBody, setResponseHeader } from 'h3'
 import { getDatabase } from '../../../../db'
 import { fundamentalDailyResults, fundamentalDailySessions, fundamentalQuestionPackages, notificationJobs, users } from '../../../../db/schema'
 import { parseFundamentalJson } from '../../../../services/fundamental-daily'
@@ -8,13 +8,17 @@ import { syncFundamentalStreakCompletion } from '../../../../services/fundamenta
 import { requireAuthSession } from '../../../../utils/auth-session'
 import {
   getJakartaDate,
+  FUNDAMENTAL_GENERATOR_VERSION,
   scoreFundamentalAnswers,
   validateFundamentalPackage,
   type FundamentalQuestion,
 } from '../../../../utils/fundamental-daily'
 
 export default defineEventHandler(async (event) => {
+  const requestStartedAt = performance.now()
+  const authStartedAt = performance.now()
   const authSession = await requireAuthSession(event)
+  const authDuration = performance.now() - authStartedAt
   const sessionId = getRouterParam(event, 'id')
   const body = await readBody<Record<string, unknown>>(event)
   if (!sessionId) throw createError({ statusCode: 400, statusMessage: 'ID sesi tidak valid.' })
@@ -35,7 +39,10 @@ export default defineEventHandler(async (event) => {
   }
 
   const db = getDatabase()
-  return db.transaction(async (tx) => {
+  let validationDuration = 0
+  let scoringDuration = 0
+  const transactionStartedAt = performance.now()
+  const result = await db.transaction(async (tx) => {
     const [lockedUser] = await tx.select({ id: users.id }).from(users)
       .where(eq(users.id, authSession.user.id)).for('update').limit(1)
     if (!lockedUser) throw createError({ statusCode: 401, statusMessage: 'Sesi pengguna tidak valid.' })
@@ -58,7 +65,12 @@ export default defineEventHandler(async (event) => {
     if (!packageRow) throw createError({ statusCode: 500, statusMessage: 'Paket soal Fundamental Daily tidak ditemukan.' })
     const questions = parseFundamentalJson<FundamentalQuestion[] | null>(packageRow.questions, null)
     if (!questions) throw createError({ statusCode: 500, statusMessage: 'Paket soal Fundamental Daily tidak dapat dibaca.' })
-    validateFundamentalPackage(questions)
+    const validationStartedAt = performance.now()
+    validateFundamentalPackage(questions, {
+      requireLatex: packageRow.generatorVersion >= FUNDAMENTAL_GENERATOR_VERSION,
+      validateLatex: false,
+    })
+    validationDuration = performance.now() - validationStartedAt
 
     const submittedAt = new Date()
     const expired = session.mode === 'challenge'
@@ -67,7 +79,9 @@ export default defineEventHandler(async (event) => {
     const answers = session.mode === 'flexible'
       ? parseFundamentalJson<Record<string, unknown>>(session.answers, {})
       : challengeAnswers
+    const scoringStartedAt = performance.now()
     const scored = scoreFundamentalAnswers(questions, answers)
+    scoringDuration = performance.now() - scoringStartedAt
     if (!expired && scored.unansweredCount > 0) {
       throw createError({
         statusCode: 409,
@@ -119,4 +133,13 @@ export default defineEventHandler(async (event) => {
     }
     return { resultId, alreadySubmitted: false, completionStatus: resultValues.completionStatus }
   })
+  const transactionDuration = performance.now() - transactionStartedAt
+  setResponseHeader(event, 'Server-Timing', [
+    `auth;dur=${authDuration.toFixed(1)}`,
+    `package_validation;dur=${validationDuration.toFixed(1)}`,
+    `scoring;dur=${scoringDuration.toFixed(1)}`,
+    `transaction;dur=${transactionDuration.toFixed(1)}`,
+    `total;dur=${(performance.now() - requestStartedAt).toFixed(1)}`,
+  ].join(', '))
+  return result
 })

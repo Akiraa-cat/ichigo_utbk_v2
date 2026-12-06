@@ -1,0 +1,2 @@
+DROP INDEX "mini_exam_attempts_user_mission_uq";--> statement-breakpoint
+CREATE UNIQUE INDEX "mini_exam_attempts_user_mission_in_progress_uq" ON "mini_exam_attempts" USING btree ("user_id","mission_id") WHERE "mini_exam_attempts"."status" = 'in_progress';

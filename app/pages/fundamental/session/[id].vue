@@ -383,7 +383,7 @@ function handleDialogKeydown(event: KeyboardEvent) {
               {{ question.category }}
             </div>
             <span class="flex h-8 w-8 items-center justify-center rounded-lg border border-ink/30 bg-paper text-xs font-bold tabular-nums" :class="invalidQuestion === question.index ? 'border-error text-error' : ''">{{ question.index }}</span>
-            <label class="min-w-0 self-center text-sm font-medium leading-relaxed sm:pr-2" :for="`answer-${question.index}`"><span class="sr-only">Soal {{ question.index }}: </span>{{ question.prompt }}</label>
+            <label class="min-w-0 self-center text-sm font-medium leading-relaxed sm:pr-2" :for="`answer-${question.index}`"><span class="sr-only">Soal {{ question.index }}: </span><MathText :value="question.prompt" /></label>
             <div class="col-span-2 ml-10 mt-2 sm:col-span-1 sm:ml-0 sm:mt-0">
               <input
                 :id="`answer-${question.index}`"
