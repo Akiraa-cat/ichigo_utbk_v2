@@ -758,6 +758,14 @@ export const notificationJobs = pgTable('notification_jobs', {
   check('notification_jobs_status_chk', sql`${table.deliveryStatus} in ('pending', 'accepted', 'failed', 'cancelled', 'skipped')`),
 ])
 
+export const notificationSchedulerState = pgTable('notification_scheduler_state', {
+  stateKey: text('state_key').primaryKey(),
+  cursorUserId: text('cursor_user_id'),
+  leaseToken: text('lease_token'),
+  leaseExpiresAt: timestamp('lease_expires_at', { withTimezone: true, mode: 'date' }),
+  updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+})
+
 export const reminderLogs = pgTable('reminder_logs', {
   reminderLogId: text('reminder_log_id').primaryKey(),
   reminderKey: text('reminder_key'),
@@ -822,5 +830,6 @@ export const schema = {
   notificationPreferences,
   pushSubscriptions,
   notificationJobs,
+  notificationSchedulerState,
   legacySheetRows,
 }

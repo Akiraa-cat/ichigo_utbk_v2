@@ -103,10 +103,41 @@ covered by `npm test` when a PostgreSQL connection is configured.
 
 The central notification engine supports Web Push for Fundamental Daily and
 Study Schedule/Agenda. Configure `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`,
-`VAPID_SUBJECT`, and `NOTIFICATION_CRON_SECRET` in server environment variables.
-Do not expose the private VAPID key to the frontend. Vercel cron runs
-`/api/notifications/run` every five minutes and authenticates with the cron
-secret. `VAPID_PUBLIC_KEY` is the only key returned to the browser.
+`VAPID_SUBJECT`, and `CRON_SECRET` in server environment variables. Do not
+expose the private VAPID key or `CRON_SECRET` to the frontend or logs.
+`VAPID_PUBLIC_KEY` is the only VAPID key returned to the browser.
+
+Vercel Hobby does not support a five-minute Cron Job, so no Vercel Cron is
+configured. Set up an external scheduler to send an HTTP `POST` every five
+minutes to:
+
+```text
+https://<your-production-domain>/api/notifications/run
+```
+
+Add this request header in the external scheduler:
+
+```text
+Authorization: Bearer <the-same-CRON_SECRET>
+```
+
+Set `CRON_SECRET` in the Vercel project's server-side Environment Variables
+(Production, and other environments as needed), then redeploy. Add the same
+value to the external scheduler's encrypted secret/header configuration; do
+not put it in a URL, request body, source control, or client-side environment
+variable. The endpoint accepts authenticated `POST` and `GET` requests; use
+`POST` for scheduled calls.
+
+Each invocation processes at most 40 delivery attempts or runs for at most
+eight seconds. If the response contains `"complete": false`, more work remains
+for a later invocation. The JSON summary distinguishes evaluated candidates,
+provider-accepted requests, failures, skipped jobs, and duplicates/deferred
+retries. HTTP 200 means the scheduler request ran; `providerAccepted` means a
+Web Push provider accepted the request, not that a device displayed it.
+Failed deliveries are logged and retried after a one-minute backoff. Database
+idempotency keys prevent duplicate delivery when the external scheduler calls
+the endpoint repeatedly. A response with `"busy": true` means another
+invocation holds the scheduler lease; it did not process a batch.
 
 ## Legacy source and backups
 

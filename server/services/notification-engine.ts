@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { and, eq, inArray, isNull, ne, or } from 'drizzle-orm'
+import { and, asc, eq, gt, inArray, isNull, lt, ne, or } from 'drizzle-orm'
 import * as webpush from 'web-push'
 import type { PushSubscription } from 'web-push'
 import { getDatabase } from '../db'
@@ -8,6 +8,7 @@ import {
   fundamentalQuestionPackages,
   notificationJobs,
   notificationPreferences,
+  notificationSchedulerState,
   pushSubscriptions,
   scheduleEntries,
   activityTypes,
@@ -58,7 +59,13 @@ function minutes(value: string) {
 export function normalizeSecondTime(first: string, second: string) {
   const firstMinutes = minutes(first)
   const secondMinutes = Math.min(minutes(second), 20 * 60)
-  return Math.max(firstMinutes + 1, secondMinutes)
+  return Math.min(20 * 60, Math.max(firstMinutes + 1, secondMinutes))
+}
+
+export function getDueReminderSequence(currentMinute: number, firstMinute: number, secondMinute: number): 1 | 2 | null {
+  if (currentMinute < firstMinute) return null
+  if (firstMinute >= secondMinute || currentMinute < secondMinute) return 1
+  return 2
 }
 
 function configureWebPush() {
@@ -94,10 +101,20 @@ function timeString(value: number) {
   return `${String(Math.floor(value / 60)).padStart(2, '0')}:${String(value % 60).padStart(2, '0')}`
 }
 
+export function createNotificationIdempotencyKey(
+  userId: string,
+  type: NotificationType,
+  relatedEntityId: string | null,
+  sequence: 1 | 2,
+  scheduledFor: Date,
+) {
+  return `${userId}:${type}:${relatedEntityId || 'daily'}:${sequence}:${getLocalDate('Asia/Jakarta', scheduledFor)}`
+}
+
 async function deliverJob(
   db: ReturnType<typeof getDatabase>,
   job: typeof notificationJobs.$inferSelect,
-) {
+): Promise<'accepted' | 'failed' | 'skipped'> {
   if (!isInternalDestination(job.destinationUrl)) {
     await db.update(notificationJobs).set({
       deliveryStatus: 'failed',
@@ -105,19 +122,31 @@ async function deliverJob(
       lastError: 'Deep link notifikasi tidak valid.',
       updatedAt: new Date(),
     }).where(eq(notificationJobs.jobId, job.jobId))
-    return
+    return 'failed'
   }
 
-  configureWebPush()
   const subscriptions = await db.select().from(pushSubscriptions)
     .where(eq(pushSubscriptions.userId, job.userId))
   if (!subscriptions.length) {
     await db.update(notificationJobs).set({
-      deliveryStatus: 'skipped',
+      deliveryStatus: 'failed',
+      errorCode: 'NO_PUSH_SUBSCRIPTIONS',
       lastError: 'Pengguna belum memiliki push subscription.',
       updatedAt: new Date(),
     }).where(eq(notificationJobs.jobId, job.jobId))
-    return
+    return 'failed'
+  }
+
+  try {
+    configureWebPush()
+  } catch {
+    await db.update(notificationJobs).set({
+      deliveryStatus: 'failed',
+      errorCode: 'VAPID_CONFIGURATION_ERROR',
+      lastError: 'Konfigurasi Web Push belum lengkap.',
+      updatedAt: new Date(),
+    }).where(eq(notificationJobs.jobId, job.jobId))
+    return 'failed'
   }
 
   const payload: NotificationPayload = {
@@ -131,34 +160,54 @@ async function deliverJob(
     badge: '/icons/icon-192.png',
   }
 
-  let accepted = 0
-  for (const subscription of subscriptions) {
+  const results = await Promise.all(subscriptions.map(async (subscription) => {
     try {
       await webpush.sendNotification({
         endpoint: subscription.endpoint,
         keys: { p256dh: subscription.p256dh, auth: subscription.authKey },
-      } as PushSubscription, JSON.stringify(payload))
-      accepted++
-      await db.update(pushSubscriptions).set({
-        lastUsedAt: new Date(),
-        updatedAt: new Date(),
-      }).where(eq(pushSubscriptions.subscriptionId, subscription.subscriptionId))
+      } as PushSubscription, JSON.stringify(payload), { TTL: 60, timeout: 2_000 })
     } catch (error) {
       const statusCode = (error as { statusCode?: number }).statusCode
       if (statusCode === 404 || statusCode === 410) {
         await db.delete(pushSubscriptions)
           .where(eq(pushSubscriptions.subscriptionId, subscription.subscriptionId))
+        return { result: 'invalid' as const, statusCode }
       }
+      return { result: 'failed' as const, statusCode: typeof statusCode === 'number' ? statusCode : null }
     }
-  }
+    await db.update(pushSubscriptions).set({
+      lastUsedAt: new Date(),
+      updatedAt: new Date(),
+    }).where(eq(pushSubscriptions.subscriptionId, subscription.subscriptionId))
+    return { result: 'accepted' as const, statusCode: null }
+  }))
+  const accepted = results.filter(result => result.result === 'accepted').length
+  const failedResults = results.filter(result => result.result === 'failed')
+  const invalid = results.filter(result => result.result === 'invalid').length
+  const firstProviderStatus = failedResults.find(result => result.statusCode)?.statusCode
 
+  const deliveryStatus = accepted > 0 ? 'accepted' : 'failed'
+  const errorCode = accepted > 0
+    ? null
+    : invalid === subscriptions.length
+      ? 'NO_VALID_SUBSCRIPTIONS'
+      : firstProviderStatus ? `PUSH_HTTP_${firstProviderStatus}` : 'PUSH_DELIVERY_FAILED'
   await db.update(notificationJobs).set({
-    deliveryStatus: accepted > 0 ? 'accepted' : 'failed',
+    deliveryStatus,
     sentAt: accepted > 0 ? new Date() : null,
-    errorCode: accepted > 0 ? null : 'NO_SUBSCRIPTION_ACCEPTED',
-    lastError: accepted > 0 ? null : 'Tidak ada subscription yang menerima permintaan push.',
+    errorCode,
+    lastError: accepted > 0
+      ? null
+      : invalid === subscriptions.length
+        ? 'Semua push subscription sudah tidak valid.'
+        : failedResults.length > 0
+          ? firstProviderStatus
+            ? `Push provider mengembalikan HTTP ${firstProviderStatus}. Akan dicoba kembali.`
+            : 'Push provider gagal dijangkau. Akan dicoba kembali.'
+          : 'Tidak ada push subscription yang menerima permintaan.',
     updatedAt: new Date(),
   }).where(eq(notificationJobs.jobId, job.jobId))
+  return deliveryStatus
 }
 
 async function createAndDeliver(
@@ -171,10 +220,11 @@ async function createAndDeliver(
   title: string,
   body: string,
   destinationUrl: string,
-) {
-  if (!isInternalDestination(destinationUrl)) return
-  const idempotencyKey = `${userId}:${type}:${relatedEntityId || 'daily'}:${sequence}:${getLocalDate('Asia/Jakarta', scheduledFor)}`
-  const [job] = await db.insert(notificationJobs).values({
+  now: Date,
+): Promise<'accepted' | 'failed' | 'skipped' | 'duplicate' | 'deferred'> {
+  if (!isInternalDestination(destinationUrl)) return 'skipped'
+  const idempotencyKey = createNotificationIdempotencyKey(userId, type, relatedEntityId, sequence, scheduledFor)
+  const [inserted] = await db.insert(notificationJobs).values({
     jobId: randomUUID(),
     userId,
     notificationType: type,
@@ -192,97 +242,233 @@ async function createAndDeliver(
       destinationUrl,
       reminderSequence: sequence,
     },
-    createdAt: new Date(),
-    updatedAt: new Date(),
+    createdAt: now,
+    updatedAt: now,
   }).onConflictDoNothing({ target: notificationJobs.idempotencyKey }).returning()
-  if (job) await deliverJob(db, job)
+
+  if (inserted) return deliverJob(db, inserted)
+
+  const retryBefore = new Date(now.getTime() - 60_000)
+  const retryJob = await db.transaction(async (tx) => {
+    const [claimed] = await tx.update(notificationJobs).set({
+      deliveryStatus: 'pending',
+      errorCode: null,
+      lastError: null,
+      updatedAt: now,
+    }).where(and(
+      eq(notificationJobs.idempotencyKey, idempotencyKey),
+      inArray(notificationJobs.deliveryStatus, ['failed', 'pending']),
+      lt(notificationJobs.updatedAt, retryBefore),
+    )).returning()
+    return claimed
+  })
+  if (retryJob) return deliverJob(db, retryJob)
+  return 'duplicate'
 }
 
 export async function runNotificationScheduler(now = new Date()) {
   const db = getDatabase()
-  const preferences = await db.select().from(notificationPreferences)
-    .where(eq(notificationPreferences.globalEnabled, true))
-  let processed = 0
-
-  for (const preference of preferences) {
-    const timezone = preference.timezone || 'Asia/Jakarta'
-    const local = localParts(timezone, now)
-    const activeDays = Array.isArray(preference.activeDays)
-      ? preference.activeDays.map(Number).filter(Number.isInteger)
-      : [1, 2, 3, 4, 5, 6, 7]
-    if (!activeDays.includes(local.weekday === 0 ? 7 : local.weekday)) continue
-
-    const firstTime = preference.firstReminderTime.slice(0, 5)
-    const secondMinutes = normalizeSecondTime(firstTime, preference.secondReminderTime.slice(0, 5))
-    const secondTime = timeString(secondMinutes)
-
-    if (preference.fundamentalEnabled) {
-      const [complete] = await db.select({ resultId: fundamentalDailyResults.resultId })
-        .from(fundamentalDailyResults)
-        .innerJoin(fundamentalQuestionPackages, eq(fundamentalQuestionPackages.packageId, fundamentalDailyResults.packageId))
-        .where(and(
-          eq(fundamentalDailyResults.userId, preference.userId),
-          eq(fundamentalQuestionPackages.packageDate, local.date),
-          eq(fundamentalDailyResults.completionStatus, 'completed'),
-        ))
-        .limit(1)
-      if (!complete) {
-        const firstMinute = minutes(firstTime)
-        const secondMinute = minutes(secondTime)
-        if (local.minute >= firstMinute && local.minute < secondMinute) {
-          await createAndDeliver(db, preference.userId, 'fundamental_daily', local.date, 1, now,
-            'Fundamental Daily menunggumu!',
-            '50 soal fundamental hari ini belum selesai. Luangkan waktu untuk berlatih dan jaga streak-mu.',
-            '/fundamental')
-          processed++
-        } else if (local.minute >= secondMinute) {
-          await createAndDeliver(db, preference.userId, 'fundamental_daily', local.date, 2, now,
-            'Jangan lupa Fundamental Daily',
-            'Latihanmu hari ini masih belum selesai. Selesaikan sebelum hari berganti!',
-            '/fundamental')
-          processed++
-        }
-      }
-    }
-
-    if (preference.scheduleEnabled) {
-      const schedules = await db.select({
-        schedule: scheduleEntries,
-        activityName: activityTypes.activityName,
-      }).from(scheduleEntries)
-        .innerJoin(activityTypes, eq(activityTypes.activityCode, scheduleEntries.activityCode))
-        .where(and(
-          eq(scheduleEntries.userId, preference.userId),
-          eq(scheduleEntries.scheduleDate, local.date),
-          eq(scheduleEntries.status, 'scheduled'),
-          or(isNull(scheduleEntries.completedAt), ne(scheduleEntries.status, 'completed')),
-        ))
-
-      for (const row of schedules) {
-        const schedule = row.schedule
-        const title = schedule.title?.trim() || row.activityName || schedule.activityCode
-        const firstMinute = schedule.scheduledTime
-          ? minutes(schedule.scheduledTime.slice(0, 5))
-          : minutes(firstTime)
-        const secondMinute = minutes(secondTime)
-        if (local.minute >= firstMinute && local.minute < secondMinute) {
-          await createAndDeliver(db, preference.userId, 'study_schedule', schedule.scheduleId, 1, now,
-            `Waktunya belajar ${title}`,
-            schedule.details?.trim() || `Kamu memiliki jadwal belajar ${title} hari ini. Yuk, mulai sesi belajarmu!`,
-            `/agenda/session?date=${encodeURIComponent(schedule.scheduleDate)}&scheduleId=${encodeURIComponent(schedule.scheduleId)}`)
-          processed++
-        } else if (local.minute >= secondMinute) {
-          await createAndDeliver(db, preference.userId, 'study_schedule', schedule.scheduleId, 2, now,
-            'Jadwal belajarmu belum selesai',
-            `Sesi belajar ${title} masih menunggu. Jangan lupa menyelesaikannya!`,
-            `/agenda/session?date=${encodeURIComponent(schedule.scheduleDate)}&scheduleId=${encodeURIComponent(schedule.scheduleId)}`)
-          processed++
-        }
-      }
+  const leaseToken = randomUUID()
+  const lease = await db.transaction(async (tx) => {
+    const [claimed] = await tx.update(notificationSchedulerState).set({
+      leaseToken,
+      leaseExpiresAt: new Date(now.getTime() + 25_000),
+      updatedAt: now,
+    }).where(and(
+      eq(notificationSchedulerState.stateKey, 'scheduler'),
+      or(isNull(notificationSchedulerState.leaseExpiresAt), lt(notificationSchedulerState.leaseExpiresAt, now)),
+    )).returning()
+    return claimed
+  })
+  if (!lease) {
+    return {
+      complete: false,
+      busy: true,
+      evaluated: 0,
+      attempted: 0,
+      providerAccepted: 0,
+      failed: 0,
+      skipped: 0,
+      duplicateOrDeferred: 0,
+      note: 'Scheduler lain sedang memproses batch. Tidak ada pengiriman yang dimulai oleh pemanggilan ini.',
     }
   }
 
-  return { processed }
+  const summary = {
+    evaluated: 0,
+    attempted: 0,
+    providerAccepted: 0,
+    failed: 0,
+    skipped: 0,
+    duplicateOrDeferred: 0,
+    batchLimitReached: false,
+  }
+  const batchSize = 40
+  const preferenceBatchSize = 50
+  const deadline = Date.now() + 7_000
+  const reachedBatchLimit = () => summary.attempted >= batchSize || Date.now() >= deadline
+  const record = (result: Awaited<ReturnType<typeof createAndDeliver>>) => {
+    if (result === 'accepted') summary.providerAccepted++
+    else if (result === 'failed') summary.failed++
+    else if (result === 'skipped') summary.skipped++
+    else summary.duplicateOrDeferred++
+    summary.evaluated++
+    if (result !== 'duplicate' && result !== 'deferred') summary.attempted++
+  }
+
+  let nextCursor = lease.cursorUserId
+  try {
+    let preferenceQuery = db.select().from(notificationPreferences)
+      .where(lease.cursorUserId
+        ? and(
+            eq(notificationPreferences.globalEnabled, true),
+            gt(notificationPreferences.userId, lease.cursorUserId),
+          )
+        : eq(notificationPreferences.globalEnabled, true))
+      .orderBy(asc(notificationPreferences.userId))
+      .limit(preferenceBatchSize + 1)
+    let preferenceRows = await preferenceQuery
+    if (!preferenceRows.length && lease.cursorUserId) {
+      nextCursor = null
+      preferenceQuery = db.select().from(notificationPreferences)
+        .where(eq(notificationPreferences.globalEnabled, true))
+        .orderBy(asc(notificationPreferences.userId))
+        .limit(preferenceBatchSize + 1)
+      preferenceRows = await preferenceQuery
+    }
+    const hasLaterPreferences = preferenceRows.length > preferenceBatchSize
+    const preferences = preferenceRows.slice(0, preferenceBatchSize)
+    let lastCompletedUserId = nextCursor
+    let stoppedMidUser = false
+
+    for (const preference of preferences) {
+      if (reachedBatchLimit()) {
+        summary.batchLimitReached = true
+        break
+      }
+      const local = localParts('Asia/Jakarta', now)
+      const activeDays = Array.isArray(preference.activeDays)
+        ? preference.activeDays.map(Number).filter(Number.isInteger)
+        : [1, 2, 3, 4, 5, 6, 7]
+      if (!activeDays.includes(local.weekday === 0 ? 7 : local.weekday)) {
+        lastCompletedUserId = preference.userId
+        continue
+      }
+
+      const firstTime = preference.firstReminderTime.slice(0, 5)
+      const secondMinutes = normalizeSecondTime(firstTime, preference.secondReminderTime.slice(0, 5))
+      const secondTime = timeString(secondMinutes)
+
+      if (preference.fundamentalEnabled) {
+        const [complete] = await db.select({ resultId: fundamentalDailyResults.resultId })
+          .from(fundamentalDailyResults)
+          .innerJoin(fundamentalQuestionPackages, eq(fundamentalQuestionPackages.packageId, fundamentalDailyResults.packageId))
+          .where(and(
+            eq(fundamentalDailyResults.userId, preference.userId),
+            eq(fundamentalQuestionPackages.packageDate, local.date),
+            eq(fundamentalDailyResults.completionStatus, 'completed'),
+          ))
+          .limit(1)
+        if (!complete) {
+          const firstMinute = minutes(firstTime)
+          const secondMinute = minutes(secondTime)
+          const sequence = getDueReminderSequence(local.minute, firstMinute, secondMinute)
+          if (sequence === 1) {
+            const result = await createAndDeliver(db, preference.userId, 'fundamental_daily', local.date, 1, now,
+              'Fundamental Daily menunggumu!',
+              '50 soal fundamental hari ini belum selesai. Luangkan waktu untuk berlatih dan jaga streak-mu.',
+              '/fundamental', now)
+            record(result)
+          } else if (sequence === 2) {
+            const result = await createAndDeliver(db, preference.userId, 'fundamental_daily', local.date, 2, now,
+              'Jangan lupa Fundamental Daily',
+              'Latihanmu hari ini masih belum selesai. Selesaikan sebelum hari berganti!',
+              '/fundamental', now)
+            record(result)
+          }
+        }
+      }
+
+      if (preference.scheduleEnabled && reachedBatchLimit()) {
+        summary.batchLimitReached = true
+        stoppedMidUser = true
+        break
+      }
+
+      if (preference.scheduleEnabled) {
+        const schedules = await db.select({
+          schedule: scheduleEntries,
+          activityName: activityTypes.activityName,
+        }).from(scheduleEntries)
+          .innerJoin(activityTypes, eq(activityTypes.activityCode, scheduleEntries.activityCode))
+          .where(and(
+            eq(scheduleEntries.userId, preference.userId),
+            eq(scheduleEntries.scheduleDate, local.date),
+            eq(scheduleEntries.status, 'scheduled'),
+            or(isNull(scheduleEntries.completedAt), ne(scheduleEntries.status, 'completed')),
+          ))
+
+        for (const row of schedules) {
+          if (reachedBatchLimit()) {
+            summary.batchLimitReached = true
+            stoppedMidUser = true
+            break
+          }
+          const schedule = row.schedule
+          const title = schedule.title?.trim() || row.activityName || schedule.activityCode
+          const firstMinute = schedule.scheduledTime
+            ? minutes(schedule.scheduledTime.slice(0, 5))
+            : minutes(firstTime)
+          const secondMinute = minutes(secondTime)
+          const sequence = getDueReminderSequence(local.minute, firstMinute, secondMinute)
+          if (sequence === 1) {
+            const result = await createAndDeliver(db, preference.userId, 'study_schedule', schedule.scheduleId, 1, now,
+              `Waktunya belajar ${title}`,
+              schedule.details?.trim() || `Kamu memiliki jadwal belajar ${title} hari ini. Yuk, mulai sesi belajarmu!`,
+              `/agenda/session?date=${encodeURIComponent(schedule.scheduleDate)}&scheduleId=${encodeURIComponent(schedule.scheduleId)}`,
+              now)
+            record(result)
+          } else if (sequence === 2) {
+            const result = await createAndDeliver(db, preference.userId, 'study_schedule', schedule.scheduleId, 2, now,
+              'Jadwal belajarmu belum selesai',
+              `Sesi belajar ${title} masih menunggu. Jangan lupa menyelesaikannya!`,
+              `/agenda/session?date=${encodeURIComponent(schedule.scheduleDate)}&scheduleId=${encodeURIComponent(schedule.scheduleId)}`,
+              now)
+            record(result)
+          }
+        }
+      }
+      if (summary.batchLimitReached) {
+        stoppedMidUser = true
+        break
+      }
+      lastCompletedUserId = preference.userId
+    }
+
+    if (summary.batchLimitReached) {
+      nextCursor = lastCompletedUserId
+    } else if (hasLaterPreferences) {
+      nextCursor = lastCompletedUserId
+    } else if (!stoppedMidUser) {
+      nextCursor = null
+    }
+
+    return {
+      ...summary,
+      complete: !summary.batchLimitReached && !hasLaterPreferences,
+      note: 'providerAccepted menghitung permintaan yang diterima Web Push provider, bukan konfirmasi notifikasi tampil di perangkat.',
+    }
+  } finally {
+    await db.update(notificationSchedulerState).set({
+      cursorUserId: nextCursor,
+      leaseToken: null,
+      leaseExpiresAt: null,
+      updatedAt: new Date(),
+    }).where(and(
+      eq(notificationSchedulerState.stateKey, 'scheduler'),
+      eq(notificationSchedulerState.leaseToken, leaseToken),
+    ))
+  }
 }
 
 export async function sendTestNotification(userId: string) {
