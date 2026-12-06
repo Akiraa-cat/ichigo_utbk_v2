@@ -50,12 +50,16 @@ let institutionRequest = 0
 let programRequest = 0
 
 watch(() => props.modelValue, (value) => {
-  institutionId.value = value.institutionId || ''
-  institutionName.value = value.institutionName || ''
-  institutionQuery.value = value.institutionName || ''
-  programId.value = value.programId || ''
-  programName.value = value.programName || ''
-  programQuery.value = value.programName || ''
+  const nextInstitutionId = value?.institutionId ? String(value.institutionId) : ''
+  const nextInstitutionName = value?.institutionName ? String(value.institutionName) : ''
+  const nextProgramId = value?.programId ? String(value.programId) : ''
+  const nextProgramName = value?.programName ? String(value.programName) : ''
+  institutionId.value = nextInstitutionId
+  institutionName.value = nextInstitutionName
+  institutionQuery.value = nextInstitutionName
+  programId.value = nextProgramId
+  programName.value = nextProgramName
+  programQuery.value = nextProgramName
 }, { deep: true })
 
 onBeforeUnmount(() => {

@@ -1,6 +1,7 @@
 <script setup>
 import { computed, ref } from 'vue'
 import {
+  AlarmClock,
   Calendar,
   Check,
   ChevronLeft,
@@ -22,7 +23,7 @@ import {
   getTodayIso,
 } from '~/utils/dateUtils.js'
 
-const { schedules, activityTypes, settings, saveDaySchedule, getActivity } = useApp()
+const { schedules, scheduleEntries, activityTypes, settings, saveDaySchedule, getActivity } = useApp()
 const todayIso = getTodayIso(settings.value.timezone || undefined)
 const initialYear = Number(todayIso.slice(0, 4))
 const initialMonth = Number(todayIso.slice(5, 7)) - 1
@@ -32,6 +33,9 @@ const selectedIso = ref(todayIso)
 const sheetOpen = ref(false)
 const draftActivities = ref([])
 const savingSchedule = ref(false)
+const draftTitle = ref('')
+const draftDetails = ref('')
+const draftScheduledTime = ref('')
 
 const cells = computed(() => buildMonthGrid(viewYear.value, viewMonth.value))
 const selectedActivities = computed(() => schedules.value[selectedIso.value]?.activities ?? [])
@@ -54,6 +58,10 @@ const scheduledCountMonth = computed(() =>
 function openScheduleEditor(iso) {
   selectedIso.value = iso
   draftActivities.value = [...(schedules.value[iso]?.activities ?? [])]
+  const firstEntry = scheduleEntries.value.find(entry => entry.schedule_date === iso)
+  draftTitle.value = firstEntry?.title || ''
+  draftDetails.value = firstEntry?.details || ''
+  draftScheduledTime.value = firstEntry?.scheduled_time || ''
   sheetOpen.value = true
 }
 
@@ -67,7 +75,11 @@ async function handleSaveSchedule() {
   if (savingSchedule.value) return
   savingSchedule.value = true
   try {
-    if (await saveDaySchedule(selectedIso.value, draftActivities.value)) {
+    if (await saveDaySchedule(selectedIso.value, draftActivities.value, {
+      title: draftTitle.value,
+      details: draftDetails.value,
+      scheduledTime: draftScheduledTime.value,
+    })) {
       sheetOpen.value = false
     }
   } finally {
@@ -370,6 +382,20 @@ function handleNextMonth() {
 
         <!-- Scrollable Tiles -->
         <div class="overflow-y-auto px-4 py-3 flex-1 flex flex-col gap-4">
+          <section class="grid gap-3 rounded-lg border border-ink/15 bg-surface p-3 sm:grid-cols-2">
+            <label class="text-xs font-bold uppercase text-ink">Judul jadwal
+              <input v-model.trim="draftTitle" maxlength="160" placeholder="Contoh: Belajar Pengetahuan Kuantitatif" class="mt-1 h-11 w-full rounded-lg border-2 border-ink/20 bg-paper px-3 text-sm normal-case">
+            </label>
+            <label class="text-xs font-bold uppercase text-ink">Jam mulai
+              <span class="mt-1 flex items-center gap-2">
+                <AlarmClock class="h-4 w-4 text-primary" />
+                <input v-model="draftScheduledTime" type="time" class="h-11 w-full rounded-lg border-2 border-ink/20 bg-paper px-3 text-sm normal-case">
+              </span>
+            </label>
+            <label class="text-xs font-bold uppercase text-ink sm:col-span-2">Detail jadwal
+              <textarea v-model.trim="draftDetails" rows="2" maxlength="1000" placeholder="Topik, materi, atau catatan yang ingin dipelajari" class="mt-1 w-full resize-y rounded-lg border-2 border-ink/20 bg-paper px-3 py-2.5 text-sm normal-case"></textarea>
+            </label>
+          </section>
           <!-- Subtes UTBK -->
           <div class="flex flex-col gap-2">
             <div class="flex items-center justify-between">

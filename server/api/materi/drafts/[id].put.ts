@@ -4,7 +4,7 @@ import { getDatabase } from '../../../db'
 import { materiDrafts } from '../../../db/schema'
 import { generateMateriLesson } from '../../../services/materi-generation'
 import { requireAuthSession } from '../../../utils/auth-session'
-import { parseMateriContentData } from '../../../utils/materi'
+import { parseMateriContentData, validateMateriDepth } from '../../../utils/materi'
 
 export default defineEventHandler(async (event) => {
   const session = await requireAuthSession(event)
@@ -24,14 +24,27 @@ export default defineEventHandler(async (event) => {
   if (!draft) throw createError({ statusCode: 404, statusMessage: 'Draf tidak ditemukan.' })
 
   const revised = await generateMateriLesson(draft.topic, {
+    description: draft.description,
+    depth: validateMateriDepth(draft.depth),
+    language: draft.language,
+    context: {
+      subjectName: draft.subjectName,
+      folderPath: draft.folderPath,
+      description: draft.folderDescription,
+    },
     revision: {
       title: draft.title,
       contentData: parseMateriContentData(draft.contentData),
       instructions: body.instructions.trim(),
+      scope: draft.revisionScope === 'section' ? 'section' : 'whole',
+      ...(draft.revisionScope === 'section' && draft.revisionSectionIndex !== null
+        ? { sectionIndex: draft.revisionSectionIndex }
+        : {}),
     },
   })
   const [updated] = await db.update(materiDrafts).set({
     ...revised,
+    revisionInstructions: body.instructions.trim(),
     updatedAt: new Date(),
   }).where(and(
     eq(materiDrafts.draftId, draftId),
@@ -47,5 +60,15 @@ export default defineEventHandler(async (event) => {
     contentData: parseMateriContentData(updated.contentData),
     status: updated.status,
     updatedAt: updated.updatedAt,
+    subjectName: updated.subjectName,
+    folderPath: updated.folderPath,
+    folderDescription: updated.folderDescription,
+    description: updated.description,
+    depth: updated.depth,
+    language: updated.language,
+    revisionSourceContentId: updated.revisionSourceContentId,
+    revisionTargetContentId: updated.revisionTargetContentId,
+    revisionScope: updated.revisionScope,
+    revisionSectionIndex: updated.revisionSectionIndex,
   }
 })

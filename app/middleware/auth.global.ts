@@ -15,7 +15,10 @@ export default defineNuxtRouteMiddleware(async (to) => {
   }
 
   const user = status.value === 'authenticated' ? session.value?.user : null
-  if (!user) return isAuthPage ? undefined : navigateTo('/login')
+  if (!user) {
+    if (isAuthPage) return undefined
+    return navigateTo({ path: '/login', query: { returnTo: to.fullPath } })
+  }
   if (isAuthPage) {
     if (user.mustChangePassword) return navigateTo('/change-password')
     return navigateTo(user.onboardingCompleted ? '/' : '/onboarding')

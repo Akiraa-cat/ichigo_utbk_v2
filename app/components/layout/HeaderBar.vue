@@ -5,6 +5,7 @@ import { User, Volume2, VolumeX } from '@lucide/vue'
 import { ICHIGO_LOGO_URL } from '~/utils/subtests.js'
 import { useApp } from '~/composables/useApp'
 import { useBackgroundMusic } from '~/composables/useBackgroundMusic.js'
+import StreakIndicator from '~/components/fundamental/StreakIndicator.vue'
 
 const { route, activeTab, navigateTab, openSettings, pushToast } = useApp()
 const currentRoute = useRoute()
@@ -67,7 +68,7 @@ async function handleMusicToggle() {
             ICHIGO UTBK
           </span>
           <span class="text-[10px] text-ink-muted font-bold uppercase tracking-wider mt-0.5">
-            {{ route.type === 'settings' ? 'Pengaturan' : route.type === 'calculator' ? 'Kalkulator' : route.type === 'kata_baku' ? 'Kata Baku' : route.type === 'vocabulary' || route.type === 'vocabulary_form' ? 'Vocabulary' : route.type.startsWith('note_') || currentRoute.path.startsWith('/memori') ? 'Memori Kesalahan' : route.type === 'study_form' ? 'Sesi Belajar' : route.type === 'tryout_form' ? 'Input Nilai' : tabLabels[activeTab] }}
+            {{ currentRoute.path.startsWith('/fundamental') ? 'Fundamental Daily' : route.type === 'settings' ? 'Pengaturan' : route.type === 'calculator' ? 'Kalkulator' : route.type === 'kata_baku' ? 'Kata Baku' : route.type === 'vocabulary' || route.type === 'vocabulary_form' ? 'Vocabulary' : route.type.startsWith('note_') || currentRoute.path.startsWith('/memori') ? 'Memori Kesalahan' : route.type === 'study_form' ? 'Sesi Belajar' : route.type === 'tryout_form' ? 'Input Nilai' : tabLabels[activeTab] }}
           </span>
         </div>
         <span class="hidden sm:inline-block text-[10px] px-1.5 py-0.5 bg-manga-red-soft text-manga-red-dark font-bold tracking-wider rounded uppercase border border-primary/20">
@@ -75,7 +76,7 @@ async function handleMusicToggle() {
         </span>
       </button>
 
-      <nav class="hidden md:flex items-center gap-1 relative z-10">
+      <nav v-if="!['/fundamental', '/fundamental/streak'].includes(currentRoute.path)" class="hidden md:flex items-center gap-1 relative z-10">
         <button
           v-for="item in navItems"
           :key="item.id"
@@ -92,6 +93,7 @@ async function handleMusicToggle() {
       </nav>
 
       <div class="flex items-center gap-2 relative z-10 shrink-0">
+        <StreakIndicator />
         <button
           type="button"
           :aria-label="isPlaying ? 'Pause Music' : 'Play Music'"

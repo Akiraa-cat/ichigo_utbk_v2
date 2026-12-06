@@ -12,14 +12,14 @@ const segments = computed<Array<ReturnType<typeof tokenizeMateriText>[number] & 
       ...segment,
       html: katex.renderToString(segment.value, {
         displayMode: Boolean(segment.display),
-        throwOnError: false,
+        throwOnError: true,
         trust: false,
         strict: 'warn',
         output: 'htmlAndMathml',
       }),
     }
   } catch {
-    return { type: 'text' as const, value: segment.value }
+    return { type: 'math-error' as const, value: 'Rumus perlu direvisi.' }
   }
 }))
 </script>
@@ -30,6 +30,7 @@ const segments = computed<Array<ReturnType<typeof tokenizeMateriText>[number] & 
       <br v-if="segment.type === 'break'" />
       <strong v-else-if="segment.type === 'strong'" class="math-text-strong">{{ segment.value }}</strong>
       <span v-else-if="segment.type === 'equation'" class="math-text-equation" :class="{ 'math-text-display': segment.display }" v-html="segment.html" />
+      <span v-else-if="segment.type === 'math-error'" role="status" class="math-text-error">{{ segment.value }}</span>
       <span v-else class="math-text-plain">{{ segment.value }}</span>
     </template>
   </component>
@@ -74,6 +75,16 @@ const segments = computed<Array<ReturnType<typeof tokenizeMateriText>[number] & 
 }
 
 .math-text-strong {
+  font-weight: 700;
+}
+
+.math-text-error {
+  display: inline-block;
+  border: 1px solid currentColor;
+  border-radius: 0.25rem;
+  padding: 0.05rem 0.35rem;
+  color: var(--color-primary);
+  font-size: 0.8em;
   font-weight: 700;
 }
 </style>

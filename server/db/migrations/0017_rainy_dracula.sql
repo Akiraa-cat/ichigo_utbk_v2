@@ -1,0 +1,1 @@
+ALTER TABLE "fundamental_daily_sessions" ADD COLUMN "answer_updated_at" jsonb DEFAULT '{}'::jsonb NOT NULL;

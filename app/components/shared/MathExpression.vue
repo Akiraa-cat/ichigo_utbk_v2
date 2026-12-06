@@ -21,7 +21,7 @@ const rendered = computed(() => {
   try {
     return katex.renderToString(expression.value, {
       displayMode: props.display,
-      throwOnError: false,
+      throwOnError: true,
       trust: false,
       strict: 'warn',
       output: 'htmlAndMathml',
@@ -35,7 +35,7 @@ const rendered = computed(() => {
 <template>
   <div v-if="display" class="math-expression math-display" v-html="rendered" />
   <span v-else class="math-expression" v-html="rendered" />
-  <span v-if="!rendered" class="math-expression-fallback">{{ value }}</span>
+  <span v-if="!rendered" role="status" class="math-expression-fallback">Rumus perlu direvisi.</span>
 </template>
 
 <style>
@@ -58,7 +58,12 @@ const rendered = computed(() => {
 }
 
 .math-expression-fallback {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  overflow-wrap: anywhere;
+  display: inline-block;
+  border: 1px solid currentColor;
+  border-radius: 0.25rem;
+  padding: 0.05rem 0.35rem;
+  color: var(--color-primary);
+  font-size: 0.8em;
+  font-weight: 700;
 }
 </style>

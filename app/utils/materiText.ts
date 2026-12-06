@@ -1,11 +1,12 @@
 export interface MateriTextSegment {
-  type: 'text' | 'break' | 'equation' | 'strong'
+  type: 'text' | 'break' | 'equation' | 'strong' | 'math-error'
   value?: string
   display?: boolean
 }
 
 const mathPattern = /(\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\)|\$[^$\n]+?\$|(?:[A-Za-z](?:_[A-Za-z0-9]+)?\s*=\s*)?\\begin\{(?:aligned|array|bmatrix|Bmatrix|pmatrix|matrix|vmatrix|Vmatrix|cases)\}[\s\S]+?\\end\{(?:aligned|array|bmatrix|Bmatrix|pmatrix|matrix|vmatrix|cases)\}|-?\d+(?:\.\d+)?\\text\{[^}]+\})/g
 const strongPattern = /\*\*([^*\n]+)\*\*/g
+const rawMathPattern = /\\(?:frac|sqrt|sum|prod|int|lim|alpha|beta|gamma|theta|lambda|mu|pi|sigma|omega|cdot|times|neq|leq|geq|begin|end|text|left|right|infty|boxed|overline|underline|sin|cos|tan|log|ln)\b(?:\s*[_^]?\{[^}\n]*\}|\s*[_^]?[A-Za-z0-9]+){0,4}|\/(?:frac|sqrt|sum|prod|int|lim|alpha|beta|gamma|theta|lambda|mu|pi|sigma|omega)[A-Za-z0-9{}_^]*|\\\(|\\\)|\\\[|\\\]/g
 const latexNCommands = new Set([
   'nabla', 'nearrow', 'neg', 'neq', 'nexists', 'ngeq', 'nleq', 'nmid',
   'natural', 'ni', 'not', 'nparallel', 'nprec', 'nrightarrow', 'nsim',
@@ -41,25 +42,32 @@ export function normalizeMateriText(value: string): string {
 }
 
 function appendPlainText(result: MateriTextSegment[], value: string) {
+  function appendSafeText(text: string) {
+    let cursor = 0
+    rawMathPattern.lastIndex = 0
+    let match: RegExpExecArray | null
+    while ((match = rawMathPattern.exec(text)) !== null) {
+      if (match.index > cursor) result.push({ type: 'text', value: text.slice(cursor, match.index) })
+      result.push({ type: 'math-error', value: 'Rumus perlu direvisi.' })
+      cursor = match.index + match[0].length
+    }
+    if (cursor < text.length) result.push({ type: 'text', value: text.slice(cursor) })
+  }
+
   const lines = value.split('\n')
   lines.forEach((line, lineIndex) => {
     if (lineIndex) result.push({ type: 'break' })
-    const firstSegment = result.length
     let cursor = 0
     let match: RegExpExecArray | null
     strongPattern.lastIndex = 0
     while ((match = strongPattern.exec(line)) !== null) {
-      if (match.index > cursor) result.push({ type: 'text', value: line.slice(cursor, match.index) })
-      result.push({ type: 'strong', value: match[1] })
+      if (match.index > cursor) appendSafeText(line.slice(cursor, match.index))
+      if (rawMathPattern.test(match[1] || '')) result.push({ type: 'math-error', value: 'Rumus perlu direvisi.' })
+      else result.push({ type: 'strong', value: match[1] })
+      rawMathPattern.lastIndex = 0
       cursor = match.index + match[0].length
     }
-    if (cursor < line.length) result.push({ type: 'text', value: line.slice(cursor) })
-    for (let index = firstSegment; index < result.length; index++) {
-      const segment = result[index]
-      if (segment?.type === 'text' && segment.value?.includes('**')) {
-        segment.value = segment.value.replace(/\*\*/g, '')
-      }
-    }
+    if (cursor < line.length) appendSafeText(line.slice(cursor).replace(/\*\*/g, ''))
   })
 }
 

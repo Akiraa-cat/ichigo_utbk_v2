@@ -555,7 +555,7 @@ export function useApp() {
     return deleted
   }
 
-  async function saveDaySchedule(date, activities) {
+  async function saveDaySchedule(date, activities, options = {}) {
     const currentEntries = state.value.scheduleEntries.filter((entry) => entry.schedule_date === date)
     const currentCodes = new Set(currentEntries.map((entry) => entry.activity_code))
     const selectedCodes = new Set(activities)
@@ -571,7 +571,13 @@ export function useApp() {
       }
       for (const code of additions) {
         const saved = await requestMutation('saveScheduleEntry', {
-          data: { schedule_date: date, activity_code: code },
+          data: {
+            schedule_date: date,
+            activity_code: code,
+            title: options.title || '',
+            details: options.details || '',
+            scheduled_time: options.scheduledTime || '',
+          },
         })
         if (saved?.schedule_id) {
           state.value.scheduleEntries = [

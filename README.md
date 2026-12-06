@@ -73,15 +73,18 @@ manual question set is used if both providers are temporarily unavailable.
 - Error notes with rich text, tryout references, search, filters, and pagination
 - Personal vocabulary with synonyms, detail/search/filter, alphabet counts,
   pagination, and CSV import
-- Shared Materi library with hierarchical folders and structured lessons
+- Materi library with user-created subject folders, structured lessons, AI generation, and version history
 - Shared Kata Baku library with personal mastery filters, flash cards, O/X
   study, searchable word pairs, pair management, and CSV import
 - Settings, PWA installation, and browser-generated tryout PDF reports
+- Central Web Push notifications for Fundamental Daily and Study Schedule/Agenda
 
-The authenticated `/api/materi` library contains learning lessons only.
-Folders and approved learning content are shared; AI-generated lessons remain
-private drafts through preview and revision, and only approval publishes shared
-content. Indonesian standard-word pairs live independently in Kata Baku, with
+The authenticated `/api/materi` library contains learning lessons only. Existing
+seeded folders and lessons remain shared and read-only; user-created folders and
+lessons are private to their owner. AI lesson generation uses the folder path as
+subject context, previews results before saving, validates math with KaTeX, and
+keeps prior versions when a lesson is revised or restored. Indonesian
+standard-word pairs live independently in Kata Baku, with
 per-user card and answer progress. Forms with uncertain classifications are
 shown with review notes and excluded from Study Mode answer keys. English
 Vocabulary remains the existing personal vocabulary feature. Kata Baku imports
@@ -95,6 +98,15 @@ quoted cells, commas, newlines, and Unicode; PostgreSQL transactions and unique
 keys protect each batch, preserve synonyms, and report row-level validation or
 duplicate results. Enrichment, persistence, retry, and CSV batch paths are
 covered by `npm test` when a PostgreSQL connection is configured.
+
+## Notification configuration
+
+The central notification engine supports Web Push for Fundamental Daily and
+Study Schedule/Agenda. Configure `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`,
+`VAPID_SUBJECT`, and `NOTIFICATION_CRON_SECRET` in server environment variables.
+Do not expose the private VAPID key to the frontend. Vercel cron runs
+`/api/notifications/run` every five minutes and authenticates with the cron
+secret. `VAPID_PUBLIC_KEY` is the only key returned to the browser.
 
 ## Legacy source and backups
 

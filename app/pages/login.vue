@@ -10,6 +10,7 @@ const showPassword = ref(false)
 const loading = ref(false)
 const errorMessage = ref('')
 const { refreshSession } = useAuthSession()
+const route = useRoute()
 
 async function submit() {
   if (loading.value) return
@@ -24,7 +25,11 @@ async function submit() {
     const activeSession = await refreshSession(true)
     if (!activeSession?.user) throw new Error('Session was not established after login.')
     if (activeSession.user.mustChangePassword) return navigateTo('/change-password')
-    await navigateTo(activeSession.user.onboardingCompleted ? '/' : '/onboarding')
+    const requested = typeof route.query.returnTo === 'string' ? route.query.returnTo : ''
+    const safeReturnTo = requested.startsWith('/') && !requested.startsWith('//') && !requested.startsWith('/api/')
+      ? requested
+      : '/'
+    await navigateTo(activeSession.user.onboardingCompleted ? safeReturnTo : '/onboarding')
   } catch (error) {
     const status = error?.statusCode ?? error?.response?.status
     if (status === 400 || status === 401) {

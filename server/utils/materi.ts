@@ -1,4 +1,5 @@
 import { createError } from 'h3'
+import { validateMateriLatex } from './materi-latex'
 
 export interface MateriContentInput {
   contentType: 'lesson'
@@ -52,10 +53,56 @@ export function isFolderInBranch(
   return false
 }
 
+export interface MateriFolderContext {
+  subjectName: string
+  folderPath: string
+  description: string
+}
+
+export function getMateriFolderContext(
+  folders: Array<{ folderId: string; parentFolderId: string | null; name: string; description?: string | null }>,
+  folderId: string,
+): MateriFolderContext | null {
+  const byId = new Map(folders.map(folder => [folder.folderId, folder]))
+  const path: typeof folders = []
+  const visited = new Set<string>()
+  let folder = byId.get(folderId)
+
+  while (folder && !visited.has(folder.folderId)) {
+    path.unshift(folder)
+    visited.add(folder.folderId)
+    if (!folder.parentFolderId) {
+      folder = undefined
+      break
+    }
+    folder = byId.get(folder.parentFolderId)
+  }
+  if (!path.length || folder || path[0]?.parentFolderId) return null
+
+  return {
+    subjectName: path[0]!.name,
+    folderPath: path.map(item => item.name).join(' / '),
+    description: path.map(item => item.description?.trim()).filter(Boolean).join('\n'),
+  }
+}
+
 export function validateMateriTopic(value: unknown): string {
   const topic = text(value, 'Topik materi', 120, true)!
   if (topic.length < 3) throw createError({ statusCode: 400, statusMessage: 'Topik materi minimal 3 karakter.' })
   return topic
+}
+
+export type MateriDepth = 'basic' | 'intermediate' | 'deep'
+
+export function validateMateriDepth(value: unknown): MateriDepth {
+  if (value === undefined || value === null || value === '') return 'intermediate'
+  if (value === 'basic' || value === 'intermediate' || value === 'deep') return value
+  throw createError({ statusCode: 400, statusMessage: 'Tingkat kedalaman materi tidak valid.' })
+}
+
+export function validateMateriLanguage(value: unknown): string {
+  if (value === undefined || value === null || value === '') return 'Bahasa Indonesia'
+  return text(value, 'Bahasa penjelasan', 80, true)!
 }
 
 export function validateMateriDescription(value: unknown): string | null {
@@ -71,6 +118,9 @@ export function validateMateriContent(value: unknown): MateriContentInput {
   const contentDataValue = value.contentData === undefined ? {} : value.contentData
   if (!isRecord(contentDataValue) || JSON.stringify(contentDataValue).length > 100_000) {
     throw createError({ statusCode: 400, statusMessage: 'Data materi tidak valid atau terlalu besar.' })
+  }
+  if (validateMateriLatex(contentDataValue).length) {
+    throw createError({ statusCode: 400, statusMessage: 'Perbaiki delimiter atau sintaks rumus sebelum menyimpan materi.' })
   }
   const reviewStatus = value.reviewStatus === 'verified'
     ? 'verified'

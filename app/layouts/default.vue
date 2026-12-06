@@ -5,12 +5,14 @@ import { useApp } from '~/composables/useApp'
 const { dataError, canRetryDataError, isLoadingSkeleton, isRefreshing, refreshError, loadData } = useApp()
 const currentRoute = useRoute()
 const splashVisible = useState('ichigo-startup-splash', () => true)
-const isIndependentRoute = computed(() => currentRoute.path.startsWith('/vocabularies') || currentRoute.path === '/whiteboard')
 const isCheckpointRoute = computed(() => currentRoute.path === '/checkpoint')
+const isFundamentalRoute = computed(() => currentRoute.path === '/fundamental' || currentRoute.path.startsWith('/fundamental/'))
+const hasFundamentalHeader = computed(() => ['/fundamental', '/fundamental/streak', '/fundamental/history'].includes(currentRoute.path))
+const isIndependentRoute = computed(() => currentRoute.path.startsWith('/vocabularies') || currentRoute.path === '/whiteboard' || isFundamentalRoute.value)
 const isWhiteboardRoute = computed(() => currentRoute.path === '/whiteboard')
 const isWhiteboardEditorRoute = computed(() => isWhiteboardRoute.value && typeof currentRoute.query.boardId === 'string' && currentRoute.query.boardId.length > 0)
 const isWhiteboardLibraryRoute = computed(() => isWhiteboardRoute.value && !isWhiteboardEditorRoute.value)
-const isChromeHiddenRoute = computed(() => isCheckpointRoute.value || isWhiteboardEditorRoute.value)
+const isChromeHiddenRoute = computed(() => isCheckpointRoute.value || isWhiteboardEditorRoute.value || (isFundamentalRoute.value && !hasFundamentalHeader.value))
 </script>
 
 <template>
@@ -20,7 +22,9 @@ const isChromeHiddenRoute = computed(() => isCheckpointRoute.value || isWhiteboa
       class="flex-1 w-full mx-auto"
       :class="isChromeHiddenRoute
         ? 'max-w-none px-0 pt-0 pb-0'
-        : isWhiteboardLibraryRoute
+        : isFundamentalRoute
+          ? 'max-w-none px-0 pt-20 pb-0'
+          : isWhiteboardLibraryRoute
           ? 'max-w-none px-0 pt-20 pb-0'
           : currentRoute.path.startsWith('/kata-baku') || currentRoute.path === '/data'
             ? 'max-w-6xl px-4 pt-20 pb-4 md:px-6'
@@ -66,8 +70,8 @@ const isChromeHiddenRoute = computed(() => isCheckpointRoute.value || isWhiteboa
       </template>
       <slot v-else />
     </main>
-    <BottomNav v-if="!isChromeHiddenRoute && !isWhiteboardLibraryRoute" />
-    <MangaOverlays />
-    <StartupSplash v-if="splashVisible" />
+    <BottomNav v-if="!isChromeHiddenRoute && !isFundamentalRoute && !isWhiteboardLibraryRoute" />
+    <MangaOverlays v-if="!isFundamentalRoute" />
+    <StartupSplash v-if="splashVisible && !isFundamentalRoute" />
   </div>
 </template>

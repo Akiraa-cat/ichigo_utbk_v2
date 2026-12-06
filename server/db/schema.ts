@@ -241,6 +241,11 @@ export const scheduleEntries = pgTable('schedule_entries', {
   userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade', onUpdate: 'cascade' }),
   scheduleDate: date('schedule_date', { mode: 'string' }).notNull(),
   activityCode: text('activity_code').notNull().references(() => activityTypes.activityCode, { onDelete: 'restrict', onUpdate: 'cascade' }),
+  title: text('title'),
+  details: text('details'),
+  scheduledTime: time('scheduled_time'),
+  status: text('status').notNull().default('scheduled'),
+  completedAt: timestamp('completed_at', { withTimezone: true, mode: 'date' }),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
   legacyData: jsonb('legacy_data').notNull().default({}),
@@ -248,6 +253,7 @@ export const scheduleEntries = pgTable('schedule_entries', {
   index('schedule_entries_user_id_idx').on(table.userId),
   uniqueIndex('schedule_entries_user_date_activity_uq').on(table.userId, table.scheduleDate, table.activityCode),
   index('schedule_entries_schedule_date_idx').on(table.scheduleDate),
+  check('schedule_entries_status_chk', sql`${table.status} in ('scheduled', 'completed', 'cancelled')`),
 ])
 
 export const notes = pgTable('notes', {
@@ -325,6 +331,7 @@ export const vocabularySynonyms = pgTable('vocabulary_synonyms', {
 
 export const materiFolders = pgTable('materi_folders', {
   folderId: text('folder_id').primaryKey(),
+  ownerId: text('owner_id').references(() => users.id, { onDelete: 'cascade', onUpdate: 'cascade' }),
   parentFolderId: text('parent_folder_id'),
   name: text('name').notNull(),
   slug: text('slug').notNull().unique(),
@@ -343,6 +350,7 @@ export const materiFolders = pgTable('materi_folders', {
 
 export const materiContents = pgTable('materi_contents', {
   contentId: text('content_id').primaryKey(),
+  ownerId: text('owner_id').references(() => users.id, { onDelete: 'cascade', onUpdate: 'cascade' }),
   folderId: text('folder_id').notNull().references(() => materiFolders.folderId, { onDelete: 'cascade', onUpdate: 'cascade' }),
   contentType: text('content_type').notNull().default('lesson'),
   title: text('title').notNull(),
@@ -425,9 +433,21 @@ export const materiDrafts = pgTable('materi_drafts', {
   draftId: text('draft_id').primaryKey(),
   userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade', onUpdate: 'cascade' }),
   folderId: text('folder_id').notNull().references(() => materiFolders.folderId, { onDelete: 'cascade', onUpdate: 'cascade' }),
+  subjectName: text('subject_name').notNull().default('Matematika'),
+  folderPath: text('folder_path').notNull().default('Matematika'),
+  folderDescription: text('folder_description').notNull().default(''),
   topic: text('topic').notNull(),
+  description: text('description'),
+  depth: text('depth').notNull().default('intermediate'),
+  language: text('language').notNull().default('Bahasa Indonesia'),
   title: text('title').notNull(),
   contentData: jsonb('content_data').notNull(),
+  revisionSourceContentId: text('revision_source_content_id').references(() => materiContents.contentId, { onDelete: 'cascade', onUpdate: 'cascade' }),
+  revisionTargetContentId: text('revision_target_content_id').references(() => materiContents.contentId, { onDelete: 'cascade', onUpdate: 'cascade' }),
+  revisionTargetUpdatedAt: timestamp('revision_target_updated_at', { withTimezone: true, mode: 'date' }),
+  revisionScope: text('revision_scope'),
+  revisionSectionIndex: integer('revision_section_index'),
+  revisionInstructions: text('revision_instructions'),
   status: text('status').notNull().default('draft'),
   publishedContentId: text('published_content_id').references(() => materiContents.contentId, { onDelete: 'cascade', onUpdate: 'cascade' }),
   createdAt: createdAt(),
@@ -435,12 +455,31 @@ export const materiDrafts = pgTable('materi_drafts', {
 }, table => [
   index('materi_drafts_user_status_updated_idx').on(table.userId, table.status, table.updatedAt),
   index('materi_drafts_folder_status_idx').on(table.folderId, table.status),
-  uniqueIndex('materi_drafts_published_content_uq').on(table.publishedContentId),
   check('materi_drafts_status_chk', sql`${table.status} in ('draft', 'approved', 'declined')`),
+  check('materi_drafts_depth_chk', sql`${table.depth} in ('basic', 'intermediate', 'deep')`),
+  check('materi_drafts_revision_scope_chk', sql`${table.revisionScope} is null or ${table.revisionScope} in ('whole', 'section')`),
+  check('materi_drafts_revision_target_chk', sql`${table.revisionTargetContentId} is null or ${table.revisionTargetContentId} = ${table.revisionSourceContentId}`),
   check(
     'materi_drafts_approval_content_chk',
     sql`(${table.status} = 'approved' and ${table.publishedContentId} is not null) or (${table.status} <> 'approved' and ${table.publishedContentId} is null)`,
   ),
+])
+
+export const materiContentVersions = pgTable('materi_content_versions', {
+  versionId: text('version_id').primaryKey(),
+  contentId: text('content_id').notNull().references(() => materiContents.contentId, { onDelete: 'cascade', onUpdate: 'cascade' }),
+  createdBy: text('created_by').notNull().references(() => users.id, { onDelete: 'cascade', onUpdate: 'cascade' }),
+  versionNumber: integer('version_number').notNull(),
+  title: text('title').notNull(),
+  contentData: jsonb('content_data').notNull(),
+  reviewStatus: text('review_status').notNull(),
+  changeSummary: text('change_summary').notNull(),
+  createdAt: createdAt(),
+}, table => [
+  uniqueIndex('materi_content_versions_content_number_uq').on(table.contentId, table.versionNumber),
+  index('materi_content_versions_content_created_idx').on(table.contentId, table.createdAt),
+  check('materi_content_versions_number_chk', sql`${table.versionNumber} > 0`),
+  check('materi_content_versions_review_status_chk', sql`${table.reviewStatus} in ('not_required', 'review_required', 'verified')`),
 ])
 
 export const conceptCheckpointAttempts = pgTable('concept_checkpoint_attempts', {
@@ -515,6 +554,127 @@ export const conceptMastery = pgTable('concept_mastery', {
   ),
 ])
 
+export const fundamentalQuestionPackages = pgTable('fundamental_question_packages', {
+  packageId: text('package_id').primaryKey(),
+  packageDate: date('package_date', { mode: 'string' }).notNull().unique(),
+  generatorVersion: integer('generator_version').notNull(),
+  questions: jsonb('questions').notNull(),
+  createdAt: createdAt().notNull().defaultNow(),
+}, table => [
+  check('fundamental_question_packages_version_chk', sql`${table.generatorVersion} > 0`),
+  index('fundamental_question_packages_date_idx').on(table.packageDate),
+])
+
+export const fundamentalDailySessions = pgTable('fundamental_daily_sessions', {
+  sessionId: text('session_id').primaryKey(),
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade', onUpdate: 'cascade' }),
+  packageId: text('package_id').notNull().references(() => fundamentalQuestionPackages.packageId, { onDelete: 'restrict', onUpdate: 'cascade' }),
+  sessionDate: date('session_date', { mode: 'string' }).notNull(),
+  mode: text('mode').notNull(),
+  status: text('status').notNull(),
+  answers: jsonb('answers').notNull().default({}),
+  answerUpdatedAt: jsonb('answer_updated_at').notNull().default({}),
+  startedAt: timestamp('started_at', { withTimezone: true, mode: 'date' }).notNull(),
+  deadlineAt: timestamp('deadline_at', { withTimezone: true, mode: 'date' }),
+  completedAt: timestamp('completed_at', { withTimezone: true, mode: 'date' }),
+  durationSeconds: integer('duration_seconds'),
+  timerDurationMinutes: integer('timer_duration_minutes'),
+}, table => [
+  index('fundamental_daily_sessions_user_date_idx').on(table.userId, table.sessionDate),
+  index('fundamental_daily_sessions_package_idx').on(table.packageId),
+  uniqueIndex('fundamental_daily_sessions_active_flexible_uq')
+    .on(table.userId, table.packageId)
+    .where(sql`${table.mode} = 'flexible' and ${table.status} in ('in_progress', 'paused')`),
+  check('fundamental_daily_sessions_mode_chk', sql`${table.mode} in ('flexible', 'challenge')`),
+  check('fundamental_daily_sessions_status_chk', sql`${table.status} in ('in_progress', 'paused', 'completed', 'abandoned', 'expired')`),
+  check('fundamental_daily_sessions_timer_chk', sql`
+    (${table.mode} = 'flexible' and ${table.timerDurationMinutes} is null and ${table.deadlineAt} is null)
+    or (${table.mode} = 'challenge' and ${table.timerDurationMinutes} between 5 and 60 and ${table.timerDurationMinutes} % 5 = 0 and ${table.deadlineAt} is not null)
+  `),
+  check('fundamental_daily_sessions_duration_chk', sql`${table.durationSeconds} is null or ${table.durationSeconds} >= 0`),
+])
+
+export const fundamentalDailyResults = pgTable('fundamental_daily_results', {
+  resultId: text('result_id').primaryKey(),
+  sessionId: text('session_id').notNull().unique().references(() => fundamentalDailySessions.sessionId, { onDelete: 'cascade', onUpdate: 'cascade' }),
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade', onUpdate: 'cascade' }),
+  packageId: text('package_id').notNull().references(() => fundamentalQuestionPackages.packageId, { onDelete: 'restrict', onUpdate: 'cascade' }),
+  totalQuestions: integer('total_questions').notNull(),
+  correctCount: integer('correct_count').notNull(),
+  incorrectCount: integer('incorrect_count').notNull(),
+  unansweredCount: integer('unanswered_count').notNull(),
+  accuracy: real('accuracy').notNull(),
+  durationSeconds: integer('duration_seconds').notNull(),
+  mode: text('mode').notNull(),
+  completionStatus: text('completion_status').notNull(),
+  answerDetails: jsonb('answer_details').notNull(),
+  submittedAt: timestamp('submitted_at', { withTimezone: true, mode: 'date' }).notNull(),
+}, table => [
+  index('fundamental_daily_results_user_submitted_idx').on(table.userId, table.submittedAt),
+  index('fundamental_daily_results_user_package_idx').on(table.userId, table.packageId),
+  check('fundamental_daily_results_total_chk', sql`${table.totalQuestions} = 50`),
+  check('fundamental_daily_results_counts_chk', sql`
+    ${table.correctCount} >= 0 and ${table.incorrectCount} >= 0 and ${table.unansweredCount} >= 0
+    and ${table.correctCount} + ${table.incorrectCount} + ${table.unansweredCount} = ${table.totalQuestions}
+  `),
+  check('fundamental_daily_results_accuracy_chk', sql`${table.accuracy} between 0 and 100`),
+  check('fundamental_daily_results_duration_chk', sql`${table.durationSeconds} >= 0`),
+  check('fundamental_daily_results_mode_chk', sql`${table.mode} in ('flexible', 'challenge')`),
+  check('fundamental_daily_results_status_chk', sql`${table.completionStatus} in ('completed', 'expired')`),
+])
+
+export const fundamentalStreakStates = pgTable('fundamental_streak_states', {
+  userId: text('user_id').primaryKey().references(() => users.id, { onDelete: 'cascade', onUpdate: 'cascade' }),
+  currentStreak: integer('current_streak').notNull().default(0),
+  longestStreak: integer('longest_streak').notNull().default(0),
+  lastCompletedDate: date('last_completed_date', { mode: 'string' }),
+  status: text('status').notNull().default('inactive'),
+  updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+}, table => [
+  check('fundamental_streak_states_current_chk', sql`${table.currentStreak} >= 0`),
+  check('fundamental_streak_states_longest_chk', sql`${table.longestStreak} >= ${table.currentStreak}`),
+  check('fundamental_streak_states_status_chk', sql`${table.status} in ('active', 'frozen', 'inactive')`),
+])
+
+export const fundamentalStreakMonthlyQuotas = pgTable('fundamental_streak_monthly_quotas', {
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade', onUpdate: 'cascade' }),
+  yearMonth: text('year_month').notNull(),
+  freezeUsed: integer('freeze_used').notNull().default(0),
+  restoreUsed: integer('restore_used').notNull().default(0),
+  createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+}, table => [
+  primaryKey({ columns: [table.userId, table.yearMonth], name: 'fundamental_streak_monthly_quotas_pk' }),
+  check('fundamental_streak_monthly_quotas_month_chk', sql`${table.yearMonth} ~ '^\\d{4}-(0[1-9]|1[0-2])$'`),
+  check('fundamental_streak_monthly_quotas_freeze_chk', sql`${table.freezeUsed} between 0 and 5`),
+  check('fundamental_streak_monthly_quotas_restore_chk', sql`${table.restoreUsed} between 0 and 2`),
+])
+
+export const fundamentalStreakDailyRecords = pgTable('fundamental_streak_daily_records', {
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade', onUpdate: 'cascade' }),
+  recordDate: date('record_date', { mode: 'string' }).notNull(),
+  status: text('status').notNull(),
+  resultId: text('result_id').references(() => fundamentalDailyResults.resultId, { onDelete: 'set null', onUpdate: 'cascade' }),
+  createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+}, table => [
+  primaryKey({ columns: [table.userId, table.recordDate], name: 'fundamental_streak_daily_records_pk' }),
+  check('fundamental_streak_daily_records_status_chk', sql`${table.status} in ('completed', 'frozen', 'missed')`),
+  index('fundamental_streak_daily_records_user_status_idx').on(table.userId, table.status),
+])
+
+export const fundamentalStreakTransactions = pgTable('fundamental_streak_transactions', {
+  transactionId: text('transaction_id').primaryKey(),
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade', onUpdate: 'cascade' }),
+  transactionType: text('transaction_type').notNull(),
+  relatedDate: date('related_date', { mode: 'string' }).notNull(),
+  yearMonth: text('year_month').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+}, table => [
+  check('fundamental_streak_transactions_type_chk', sql`${table.transactionType} in ('freeze_used', 'restore_used', 'monthly_reset')`),
+  uniqueIndex('fundamental_streak_transactions_user_type_date_uq')
+    .on(table.userId, table.transactionType, table.relatedDate),
+  index('fundamental_streak_transactions_user_created_idx').on(table.userId, table.createdAt),
+])
+
 export const requestLedger = pgTable('_request_ledger', {
   requestId: text('request_id').primaryKey(),
   action: text('action').notNull(),
@@ -539,6 +699,63 @@ export const vocabularyImportBatches = pgTable('_vocabulary_import_batches', {
 }, table => [
   uniqueIndex('vocabulary_import_batches_import_batch_uq').on(table.importId, table.batchNumber),
   index('vocabulary_import_batches_user_id_idx').on(table.userId),
+])
+
+export const notificationPreferences = pgTable('notification_preferences', {
+  userId: text('user_id').primaryKey().references(() => users.id, { onDelete: 'cascade', onUpdate: 'cascade' }),
+  globalEnabled: boolean('global_enabled').notNull().default(false),
+  fundamentalEnabled: boolean('fundamental_enabled').notNull().default(true),
+  scheduleEnabled: boolean('schedule_enabled').notNull().default(true),
+  firstReminderTime: time('first_reminder_time').notNull().default('08:00'),
+  secondReminderTime: time('second_reminder_time').notNull().default('18:00'),
+  timezone: text('timezone').notNull().default('Asia/Jakarta'),
+  activeDays: jsonb('active_days').notNull().default([1, 2, 3, 4, 5, 6, 7]),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, table => [
+  check('notification_preferences_timezone_chk', sql`${table.timezone} = 'Asia/Jakarta' or ${table.timezone} <> ''`),
+])
+
+export const pushSubscriptions = pgTable('push_subscriptions', {
+  subscriptionId: text('subscription_id').primaryKey(),
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade', onUpdate: 'cascade' }),
+  endpoint: text('endpoint').notNull(),
+  p256dh: text('p256dh').notNull(),
+  authKey: text('auth_key').notNull(),
+  userAgent: text('user_agent'),
+  deviceName: text('device_name'),
+  lastUsedAt: timestamp('last_used_at', { withTimezone: true, mode: 'date' }),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, table => [
+  uniqueIndex('push_subscriptions_endpoint_uq').on(table.endpoint),
+  index('push_subscriptions_user_id_idx').on(table.userId),
+])
+
+export const notificationJobs = pgTable('notification_jobs', {
+  jobId: text('job_id').primaryKey(),
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade', onUpdate: 'cascade' }),
+  notificationType: text('notification_type').notNull(),
+  relatedEntityId: text('related_entity_id'),
+  scheduledFor: timestamp('scheduled_for', { withTimezone: true, mode: 'date' }).notNull(),
+  sentAt: timestamp('sent_at', { withTimezone: true, mode: 'date' }),
+  reminderSequence: integer('reminder_sequence').notNull(),
+  deliveryStatus: text('delivery_status').notNull().default('pending'),
+  idempotencyKey: text('idempotency_key').notNull(),
+  title: text('title').notNull(),
+  body: text('body').notNull(),
+  destinationUrl: text('destination_url').notNull(),
+  payload: jsonb('payload').notNull().default({}),
+  errorCode: text('error_code'),
+  lastError: text('last_error'),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, table => [
+  uniqueIndex('notification_jobs_idempotency_uq').on(table.idempotencyKey),
+  index('notification_jobs_user_type_idx').on(table.userId, table.notificationType),
+  index('notification_jobs_scheduled_status_idx').on(table.scheduledFor, table.deliveryStatus),
+  check('notification_jobs_sequence_chk', sql`${table.reminderSequence} in (1, 2)`),
+  check('notification_jobs_status_chk', sql`${table.deliveryStatus} in ('pending', 'accepted', 'failed', 'cancelled', 'skipped')`),
 ])
 
 export const reminderLogs = pgTable('reminder_logs', {
@@ -596,8 +813,14 @@ export const schema = {
   materiDrafts,
   conceptCheckpointAttempts,
   conceptMastery,
+  fundamentalQuestionPackages,
+  fundamentalDailySessions,
+  fundamentalDailyResults,
   requestLedger,
   vocabularyImportBatches,
   reminderLogs,
+  notificationPreferences,
+  pushSubscriptions,
+  notificationJobs,
   legacySheetRows,
 }

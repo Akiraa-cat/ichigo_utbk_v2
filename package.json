@@ -12,7 +12,8 @@
     "build": "nuxt build",
     "preview": "nuxt preview",
     "typecheck": "nuxt typecheck",
-    "test": "tsx scripts/test-vocabulary-enrichment.ts && tsx scripts/test-score-analysis.ts",
+    "test": "tsx scripts/test-vocabulary-enrichment.ts && tsx scripts/test-score-analysis.ts && tsx scripts/test-fundamental-daily.ts && tsx scripts/test-fundamental-streak.ts",
+    "test:fundamental": "tsx scripts/test-fundamental-daily.ts && tsx scripts/test-fundamental-daily-api.ts && tsx scripts/test-fundamental-streak.ts",
     "test:auth": "tsx scripts/test-authentication.ts",
     "test:checkpoint": "tsx scripts/test-concept-checkpoint.ts && tsx scripts/test-checkpoint-api.ts",
     "test:knowledge-graph": "tsx scripts/test-knowledge-graph.ts",
@@ -20,6 +21,7 @@
     "test:whiteboard": "tsx scripts/test-whiteboard.ts",
     "test:materi": "tsx scripts/test-materi-unit.ts && tsx scripts/test-materi-integration.ts",
     "test:kata-baku": "tsx scripts/test-kata-baku-unit.ts",
+    "test:notifications": "tsx scripts/test-notification-unit.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:check": "tsx scripts/check-database.ts",
@@ -40,12 +42,14 @@
     "jspdf": "^4.2.1",
     "jspdf-autotable": "^5.0.9",
     "katex": "^0.19.1",
-    "pg": "^8.23.1"
+    "pg": "^8.23.1",
+    "web-push": "^4.0.0"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.3",
     "@types/node": "^22.14.0",
     "@types/pg": "^8.23.1",
+    "@types/web-push": "^3.6.4",
     "dotenv": "^18.0.10",
     "drizzle-kit": "^0.31.11",
     "nuxt": "^4.0.0",

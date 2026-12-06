@@ -38,6 +38,7 @@ import {
   vocabularySynonyms,
   vocabularies,
   users,
+  notificationJobs,
 } from '../db/schema'
 
 const SUBTEST_CODES = ['PU', 'PPU', 'PBM', 'PK', 'LBI', 'LBE', 'PM']
@@ -222,6 +223,11 @@ function mapSchedule(row: typeof scheduleEntries.$inferSelect) {
     schedule_id: row.scheduleId,
     schedule_date: row.scheduleDate,
     activity_code: row.activityCode,
+    title: row.title || '',
+    details: row.details || '',
+    scheduled_time: row.scheduledTime?.slice(0, 5) || '',
+    status: row.status,
+    completed_at: row.completedAt?.toISOString() || null,
     created_at: row.createdAt?.toISOString() || '',
     updated_at: row.updatedAt?.toISOString() || '',
   }
@@ -521,6 +527,33 @@ async function saveSession(db: Transaction, input: Record<string, unknown>, requ
       subtestCode: String(code),
       createdAt: now,
     })))
+    const matchingSchedules = await db.select({ scheduleId: scheduleEntries.scheduleId })
+      .from(scheduleEntries)
+      .where(and(
+        eq(scheduleEntries.userId, userId),
+        eq(scheduleEntries.scheduleDate, dateValue),
+        inArray(scheduleEntries.activityCode, codes.map(String)),
+      ))
+    if (matchingSchedules.length) {
+      const scheduleIds = matchingSchedules.map(item => item.scheduleId)
+      await db.update(scheduleEntries).set({
+        status: 'completed',
+        completedAt: now,
+        updatedAt: now,
+      }).where(and(
+        eq(scheduleEntries.userId, userId),
+        eq(scheduleEntries.scheduleDate, dateValue),
+        inArray(scheduleEntries.scheduleId, scheduleIds),
+      ))
+      await db.update(notificationJobs).set({
+        deliveryStatus: 'cancelled',
+        updatedAt: now,
+      }).where(and(
+        eq(notificationJobs.userId, userId),
+        eq(notificationJobs.notificationType, 'study_schedule'),
+        inArray(notificationJobs.relatedEntityId, scheduleIds),
+      ))
+    }
   }
   return mapSession(saved, codes.map(String))
 }
@@ -529,6 +562,19 @@ async function saveSchedule(db: Transaction, input: Record<string, unknown>, req
   const id = String(input.schedule_id || '').trim() || requestId
   const dateValue = validDate(input.schedule_date, 'schedule_date')
   const code = String(input.activity_code || '')
+  const title = typeof input.title === 'string' ? input.title.trim().slice(0, 160) : ''
+  const details = typeof input.details === 'string' ? input.details.trim().slice(0, 1000) : ''
+  const scheduledTime = typeof input.scheduled_time === 'string'
+    ? input.scheduled_time.trim().slice(0, 5)
+    : ''
+  if (scheduledTime && !/^([01]\d|2[0-3]):[0-5]\d$/.test(scheduledTime)) {
+    throw new AppError('scheduled_time must use HH:mm.')
+  }
+  const statusValue = input.status === 'completed'
+    ? 'completed'
+    : input.status === 'cancelled'
+      ? 'cancelled'
+      : 'scheduled'
   const [activity] = await db.select().from(activityTypes)
     .where(eq(activityTypes.activityCode, code)).limit(1)
   if (!activity || String(activity.isActive || '').toUpperCase() === 'FALSE') {
@@ -544,6 +590,11 @@ async function saveSchedule(db: Transaction, input: Record<string, unknown>, req
     userId,
     scheduleDate: dateValue,
     activityCode: code,
+    title: title || null,
+    details: details || null,
+    scheduledTime: scheduledTime || null,
+    status: statusValue,
+    completedAt: statusValue === 'completed' ? (existing?.completedAt || now) : null,
     updatedAt: now,
     legacyData: existing?.legacyData || {},
   }
@@ -551,6 +602,15 @@ async function saveSchedule(db: Transaction, input: Record<string, unknown>, req
     ? await db.update(scheduleEntries).set(values).where(and(eq(scheduleEntries.scheduleId, id), eq(scheduleEntries.userId, userId))).returning()
     : await db.insert(scheduleEntries).values({ ...values, createdAt: now }).returning()
   if (!saved) throw new AppError('Schedule save returned no record.')
+  await db.update(notificationJobs).set({
+    deliveryStatus: 'cancelled',
+    updatedAt: now,
+  }).where(and(
+    eq(notificationJobs.userId, userId),
+    eq(notificationJobs.notificationType, 'study_schedule'),
+    eq(notificationJobs.relatedEntityId, id),
+    eq(notificationJobs.deliveryStatus, 'pending'),
+  ))
   return mapSchedule(saved)
 }
 
@@ -851,6 +911,24 @@ async function listNotes(db: Database, query: Record<string, unknown>, userId: s
   return { items, current_page: safePage, per_page: perPage, total_items: totalItems, total_pages: totalPages }
 }
 
+async function deleteScheduleEntry(db: Transaction, scheduleId: unknown, userId: string) {
+  const value = String(scheduleId || '').trim()
+  if (!value) throw new AppError('schedule_id is required.')
+  await db.update(notificationJobs).set({
+    deliveryStatus: 'cancelled',
+    updatedAt: new Date(),
+  }).where(and(
+    eq(notificationJobs.userId, userId),
+    eq(notificationJobs.notificationType, 'study_schedule'),
+    eq(notificationJobs.relatedEntityId, value),
+  ))
+  await db.delete(scheduleEntries).where(and(
+    eq(scheduleEntries.scheduleId, value),
+    eq(scheduleEntries.userId, userId),
+  ))
+  return { deleted: true, schedule_id: value, id: value }
+}
+
 async function deleteIfExists<TTable extends PgTable, TColumn extends AnyPgColumn>(
   db: Transaction,
   table: TTable,
@@ -1136,7 +1214,7 @@ async function executeAppActionInternal(action: string, payload: Record<string, 
       case 'saveScheduleEntry':
         return saveSchedule(tx, data, requestId, userId)
       case 'deleteScheduleEntry':
-        return deleteIfExists(tx, scheduleEntries, scheduleEntries.scheduleId, payload.schedule_id, 'schedule_id', userId)
+        return deleteScheduleEntry(tx, payload.schedule_id, userId)
       case 'saveNote':
         return saveNote(tx, data, requestId, userId)
       case 'deleteNote':

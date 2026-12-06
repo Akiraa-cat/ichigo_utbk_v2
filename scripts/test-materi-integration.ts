@@ -1,4 +1,3 @@
-import 'dotenv/config'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
@@ -18,6 +17,7 @@ const [
   { kataBakuPairs, kataBakuProgress, materiContents, materiDrafts, materiFolders, users },
   { default: materiGet },
   { default: folderPost },
+  { default: folderPut },
   { default: contentPost },
   { default: contentPut },
   { default: contentDelete },
@@ -33,12 +33,16 @@ const [
   { default: draftsPut },
   { default: draftsDelete },
   { default: draftApprove },
+  { default: materiVersionsGet },
+  { default: materiVersionRestore },
+  { default: checkpointGenerate },
 ] = await Promise.all([
   import('../server/auth'),
   import('../server/db'),
   import('../server/db/schema'),
   import('../server/api/materi.get'),
   import('../server/api/materi/folders.post'),
+  import('../server/api/materi/folders/[id].put'),
   import('../server/api/materi/contents.post'),
   import('../server/api/materi/contents/[id].put'),
   import('../server/api/materi/contents/[id].delete'),
@@ -54,6 +58,9 @@ const [
   import('../server/api/materi/drafts/[id].put'),
   import('../server/api/materi/drafts/[id].delete'),
   import('../server/api/materi/drafts/[id]/approve.post'),
+  import('../server/api/materi/contents/[id]/versions.get'),
+  import('../server/api/materi/contents/[id]/versions/[versionId]/restore.post'),
+  import('../server/api/checkpoints/generate.post'),
 ])
 
 const suffix = randomUUID().replace(/-/g, '')
@@ -122,16 +129,29 @@ async function main() {
       const path = getRequestURL(event).pathname
       const method = event.method
       const dynamic = path.match(/^\/api\/materi\/contents\/([^/]+)$/)
+      const folderDynamic = path.match(/^\/api\/materi\/folders\/([^/]+)$/)
+      const versionsPath = path.match(/^\/api\/materi\/contents\/([^/]+)\/versions$/)
+      const restorePath = path.match(/^\/api\/materi\/contents\/([^/]+)\/versions\/([^/]+)\/restore$/)
       const draftApprovePath = path.match(/^\/api\/materi\/drafts\/([^/]+)\/approve$/)
       const draftDynamic = path.match(/^\/api\/materi\/drafts\/([^/]+)$/)
       if (dynamic) event.context.params = { ...(event.context.params || {}), id: decodeURIComponent(dynamic[1]) }
+      if (folderDynamic) event.context.params = { ...(event.context.params || {}), id: decodeURIComponent(folderDynamic[1]) }
+      if (versionsPath) event.context.params = { ...(event.context.params || {}), id: decodeURIComponent(versionsPath[1]) }
+      if (restorePath) event.context.params = {
+        ...(event.context.params || {}),
+        id: decodeURIComponent(restorePath[1]),
+        versionId: decodeURIComponent(restorePath[2]),
+      }
       if (draftApprovePath) event.context.params = { ...(event.context.params || {}), id: decodeURIComponent(draftApprovePath[1]) }
       if (draftDynamic) event.context.params = { ...(event.context.params || {}), id: decodeURIComponent(draftDynamic[1]) }
       if (path === '/api/materi' && method === 'GET') return materiGet(event)
       if (path === '/api/materi/drafts' && method === 'GET') return draftsGet(event)
       if (path === '/api/materi/drafts' && method === 'POST') return draftsPost(event)
       if (path === '/api/materi/folders' && method === 'POST') return folderPost(event)
+      if (folderDynamic && method === 'PUT') return folderPut(event)
       if (path === '/api/materi/contents' && method === 'POST') return contentPost(event)
+      if (versionsPath && method === 'GET') return materiVersionsGet(event)
+      if (restorePath && method === 'POST') return materiVersionRestore(event)
       if (draftApprovePath && method === 'POST') return draftApprove(event)
       if (draftDynamic && method === 'PUT') return draftsPut(event)
       if (draftDynamic && method === 'DELETE') return draftsDelete(event)
@@ -151,6 +171,12 @@ async function main() {
       if (dynamic && event.method === 'PUT') return kataBakuPut(event)
       if (dynamic && event.method === 'DELETE') return kataBakuDelete(event)
       throw createError({ statusCode: 404, statusMessage: 'Test route not found.' })
+    }))
+    app.use('/api/checkpoints', defineEventHandler(async (event) => {
+      if (getRequestURL(event).pathname === '/api/checkpoints/generate' && event.method === 'POST') {
+        return checkpointGenerate(event)
+      }
+      throw createError({ statusCode: 404, statusMessage: 'Test checkpoint route not found.' })
     }))
     server = createServer(toNodeListener(app))
     await new Promise<void>((resolve, reject) => {
@@ -411,14 +437,35 @@ async function main() {
       contents: Array<{ contentId: string; contentType: string }>
     }
     const visibleForB = userBSharedView.contents.find(item => item.contentId === created.contentId)
-    assert.equal(visibleForB?.contentType, 'lesson', 'Materi only shares lesson content')
+    assert.equal(visibleForB, undefined, 'user-owned Materi must stay private')
 
     const updateTitle = `${title}-updated`
-    await apiRequest(`/api/materi/contents/${created.contentId}`, 'PUT', userB.cookie, {
+    await expectApiStatus(`/api/materi/contents/${created.contentId}`, 'PUT', userB.cookie, 404, {
       folderId: folder.folderId,
       contentType: 'lesson',
       title: updateTitle,
-      contentData: { intro: 'Materi diperbarui bersama.' },
+      contentData: { intro: 'Tidak boleh diubah akun lain.' },
+    })
+    await apiRequest(`/api/materi/contents/${created.contentId}`, 'PUT', userA.cookie, {
+      folderId: folder.folderId,
+      contentType: 'lesson',
+      title: updateTitle,
+      contentData: { intro: 'Materi diperbarui pemiliknya.' },
+    })
+    const manualEditVersions = await apiRequest(`/api/materi/contents/${created.contentId}/versions`, 'GET', userA.cookie) as {
+      versions: Array<{ versionNumber: number; title: string }>
+    }
+    assert.equal(manualEditVersions.versions[0]?.title, title, 'manual edits must preserve the prior version')
+    await expectApiStatus(`/api/materi/folders/${folder.folderId}`, 'PUT', userB.cookie, 404, {
+      name: `${title}-forbidden`,
+    })
+    await expectApiStatus('/api/materi/folders', 'POST', userB.cookie, 404, {
+      name: `${title}-child`,
+      parentFolderId: folder.folderId,
+    })
+    await expectApiStatus(`/api/materi/contents/${created.contentId}/versions`, 'GET', userB.cookie, 404)
+    await expectApiStatus('/api/checkpoints/generate', 'POST', userB.cookie, 404, {
+      contentId: created.contentId,
     })
 
     process.env.GEMINI_API_KEY = 'test-key-for-mocked-materi-generator'
@@ -443,9 +490,9 @@ async function main() {
           headers: { 'content-type': 'application/json' },
         })
       }
-      const topicMatch = prompt.match(/Topik: ([^\r\n]+)/)
+      const topicMatch = prompt.match(/Topik: (.+?)\./)
       const topic = topicMatch?.[1] || 'Materi uji'
-      const revised = prompt.includes('Revisi hanya untuk draf berikut')
+      const revised = prompt.includes('Revisi seluruh materi') || prompt.includes('Revisi hanya untuk draf berikut')
       const generated = {
         title: revised ? `${topic} - Revisi` : topic,
         intro: 'Materi contoh untuk pengujian alur draf.',
@@ -533,10 +580,34 @@ async function main() {
       contentId: string
     }
     assert.equal(approvalRetry.contentId, published.contentId, 'repeated approval must not create duplicate shared content')
+    const revisionDraft = await apiRequest('/api/materi/drafts', 'POST', userA.cookie, {
+      folderId: 'materi-matematika',
+      sourceContentId: published.contentId,
+      revisionScope: 'section',
+      sectionIndex: '0',
+      instructions: 'Perbaiki penjelasan rumus di bagian ini.',
+    }) as { draftId: string; revisionScope: string; revisionSectionIndex: number }
+    assert.equal(revisionDraft.revisionScope, 'section')
+    assert.equal(revisionDraft.revisionSectionIndex, 0)
+    const revisedContent = await apiRequest(`/api/materi/drafts/${revisionDraft.draftId}/approve`, 'POST', userA.cookie) as {
+      contentId: string; title: string
+    }
+    assert.equal(revisedContent.contentId, published.contentId, 'revision must update the owned source in place')
+    const firstHistory = await apiRequest(`/api/materi/contents/${published.contentId}/versions`, 'GET', userA.cookie) as {
+      versions: Array<{ versionId: string; versionNumber: number }>
+    }
+    assert.equal(firstHistory.versions.length, 1)
+    assert.equal(firstHistory.versions[0]?.versionNumber, 1)
+    await expectApiStatus(`/api/materi/contents/${published.contentId}/versions/${firstHistory.versions[0]?.versionId}/restore`, 'POST', userB.cookie, 404)
+    await apiRequest(`/api/materi/contents/${published.contentId}/versions/${firstHistory.versions[0]?.versionId}/restore`, 'POST', userA.cookie)
+    const restoredHistory = await apiRequest(`/api/materi/contents/${published.contentId}/versions`, 'GET', userA.cookie) as {
+      versions: Array<{ versionNumber: number }>
+    }
+    assert.equal(restoredHistory.versions.length, 2, 'restoring must retain the version that was active before restore')
     const libraryAfterApproval = await apiRequest('/api/materi', 'GET', userB.cookie) as {
       contents: Array<{ contentId: string; title: string }>
     }
-    assert.ok(libraryAfterApproval.contents.some(content => content.contentId === published.contentId), 'approved materials should be shared')
+    assert.equal(libraryAfterApproval.contents.some(content => content.contentId === published.contentId), false, 'approved materials should be visible only to their owner')
 
     const declinedDraft = await apiRequest('/api/materi/drafts', 'POST', userA.cookie, {
       folderId: 'materi-matematika',
@@ -554,8 +625,9 @@ async function main() {
     }
     assert.equal(libraryAfterDecline.contents.some(content => content.title === declinedDraft.title), false, 'declined materials must never be published')
 
-    await apiRequest(`/api/materi/contents/${created.contentId}`, 'DELETE', userB.cookie)
-    console.log('Materi and Kata Baku integration passed: lesson-only library, shared word pairs, isolated progress, uncertain classifications, draft privacy, revision, approval, and decline.')
+    await expectApiStatus(`/api/materi/contents/${created.contentId}`, 'DELETE', userB.cookie, 404)
+    await apiRequest(`/api/materi/contents/${created.contentId}`, 'DELETE', userA.cookie)
+    console.log('Materi and Kata Baku integration passed: private ownership, shared legacy library, isolated drafts, revision, approval, and decline.')
   } finally {
     if (server?.listening) await new Promise<void>((resolve, reject) => server!.close(error => error ? reject(error) : resolve()))
     globalThis.fetch = originalFetch

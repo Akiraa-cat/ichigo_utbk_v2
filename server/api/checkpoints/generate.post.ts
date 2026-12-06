@@ -77,7 +77,10 @@ export default defineEventHandler(async (event) => {
     }
   } else if (requestedContentId !== null) {
     const [content] = await db.select().from(materiContents)
-      .where(eq(materiContents.contentId, requestedContentId)).limit(1)
+      .where(and(
+        eq(materiContents.contentId, requestedContentId),
+        or(isNull(materiContents.ownerId), eq(materiContents.ownerId, session.user.id)),
+      )).limit(1)
     if (!content || content.contentType !== 'lesson') {
       throw createError({ statusCode: 404, statusMessage: 'Materi checkpoint tidak ditemukan.' })
     }

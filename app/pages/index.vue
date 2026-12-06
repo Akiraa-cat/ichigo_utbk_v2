@@ -39,6 +39,8 @@ const {
   openTryoutForm,
 } = useApp()
 const { session } = useAuthSession()
+const fundamentalDaily = ref(null)
+const fundamentalDailyError = ref(false)
 const username = computed(() => session.value?.user?.username || session.value?.user?.name || '')
 const targetChoices = computed(() => settings.value.targetChoices || [])
 const activeChoiceIndex = ref(0)
@@ -64,6 +66,9 @@ onMounted(() => {
   sliderTimer = window.setInterval(() => {
     if (!document.hidden && !sliderPaused.value) moveChoice(1)
   }, 6000)
+  void $fetch('/api/fundamental/daily')
+    .then((result) => { fundamentalDaily.value = result })
+    .catch(() => { fundamentalDailyError.value = true })
 })
 
 onBeforeUnmount(() => window.clearInterval(sliderTimer))
@@ -135,6 +140,33 @@ const todaySchedule = computed(() => schedules.value[todayIso.value]?.activities
         </span>
       </div>
     </div>
+
+    <section
+      v-if="fundamentalDailyError || (fundamentalDaily && !fundamentalDaily.completedResult)"
+      class="relative isolate overflow-hidden rounded-xl border-2 border-ink border-l-[6px] border-l-primary bg-manga-red-soft/40 p-4 manga-shadow sm:flex sm:items-center sm:justify-between sm:gap-5 sm:p-5"
+      :aria-label="fundamentalDailyError ? 'Status Fundamental Daily' : undefined"
+    >
+      <div class="pointer-events-none absolute inset-0 manga-dots opacity-[0.08]" aria-hidden="true" />
+      <div class="relative z-10 min-w-0">
+        <p class="inline-flex items-center gap-1.5 rounded-full border border-ink/20 bg-surface px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-primary">
+          <Calendar class="h-3.5 w-3.5" aria-hidden="true" /> Pengingat harian
+        </p>
+        <h2 class="mt-2 font-condensed text-lg font-bold uppercase leading-tight">Fundamental Daily</h2>
+        <p v-if="fundamentalDailyError" class="mt-1 text-xs text-error" role="alert">Status latihan belum dapat dimuat. Coba buka Fundamental Daily kembali.</p>
+        <template v-else>
+          <p class="mt-0.5 font-bebas text-2xl leading-none text-primary">50 soal hari ini</p>
+          <p class="mt-1 text-xs leading-relaxed text-ink-muted">Luangkan sedikit waktu untuk menjaga ketajaman fundamentalmu.</p>
+          <p class="mt-1.5 flex items-center gap-1 text-[11px] font-semibold text-ink-muted"><Timer class="h-3.5 w-3.5" aria-hidden="true" /> Estimasi 20 menit</p>
+        </template>
+      </div>
+      <NuxtLink
+        to="/fundamental"
+        class="relative z-10 mt-3 inline-flex min-h-12 w-full shrink-0 items-center justify-center gap-2 rounded-lg border-2 border-ink bg-primary px-5 text-xs font-bold uppercase text-on-primary manga-shadow-sm transition-transform hover:-translate-y-0.5 sm:mt-0 sm:w-auto"
+      >
+        {{ fundamentalDaily?.activeSession?.mode === 'flexible' ? 'Lanjutkan Latihan' : 'Mulai Latihan' }}
+        <ArrowRight class="h-4 w-4" aria-hidden="true" />
+      </NuxtLink>
+    </section>
 
     <!-- Main 2-column responsive layout -->
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">

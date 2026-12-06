@@ -7,7 +7,7 @@ import { requireAuthSession } from '../../utils/auth-session'
 import { createFolderSlug, validateFolderName } from '../../utils/materi'
 
 export default defineEventHandler(async (event) => {
-  await requireAuthSession(event)
+  const session = await requireAuthSession(event)
   const body = await readBody<Record<string, unknown>>(event)
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     throw createError({ statusCode: 400, statusMessage: 'Data folder tidak valid.' })
@@ -18,13 +18,17 @@ export default defineEventHandler(async (event) => {
     : String(body.parentFolderId)
   const db = getDatabase()
   if (parentFolderId) {
-    const [parent] = await db.select({ id: materiFolders.folderId }).from(materiFolders)
+    const [parent] = await db.select({ id: materiFolders.folderId, ownerId: materiFolders.ownerId }).from(materiFolders)
       .where(eq(materiFolders.folderId, parentFolderId)).limit(1)
     if (!parent) throw createError({ statusCode: 404, statusMessage: 'Folder induk tidak ditemukan.' })
+    if (parent.ownerId && parent.ownerId !== session.user.id) {
+      throw createError({ statusCode: 404, statusMessage: 'Folder induk tidak ditemukan.' })
+    }
   }
   const id = randomUUID()
   const [folder] = await db.insert(materiFolders).values({
     folderId: id,
+    ownerId: session.user.id,
     parentFolderId,
     name,
     slug: createFolderSlug(name, id),
