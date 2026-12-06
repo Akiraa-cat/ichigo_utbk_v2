@@ -106,6 +106,20 @@ Study Schedule/Agenda. Configure `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`,
 `VAPID_SUBJECT`, and `CRON_SECRET` in server environment variables. Do not
 expose the private VAPID key or `CRON_SECRET` to the frontend or logs.
 `VAPID_PUBLIC_KEY` is the only VAPID key returned to the browser.
+`NOTIFICATIONS_ENABLED` is the backend-wide delivery switch and defaults to
+`false` when unset. While false, scheduler runs only record the pause watermark;
+they do not create reminder jobs or call the push provider. Test push requests
+are rejected server-side as well.
+
+To pause notifications, set `NOTIFICATIONS_ENABLED=false` in Vercel's
+server-side Environment Variables and redeploy. Trigger the authenticated
+scheduler endpoint once after deployment to record the pause watermark; the
+regular external scheduler will also record it on its next run. The profile
+shows a paused status while user preferences and subscriptions remain intact.
+To resume later, set the value to `true` and redeploy. The first scheduler run
+records the resume time and skips reminder slots that passed during the pause;
+later scheduled reminder slots continue normally. Do not change individual
+user preferences to pause the system.
 
 Vercel Hobby does not support a five-minute Cron Job, so no Vercel Cron is
 configured. Set up an external scheduler to send an HTTP `POST` every five

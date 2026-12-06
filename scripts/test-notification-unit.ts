@@ -4,7 +4,10 @@ import {
   getLocalDate,
   getDueReminderSequence,
   isInternalDestination,
+  isNotificationSystemEnabled,
   normalizeSecondTime,
+  sendTestNotification,
+  wasReminderMissedDuringPause,
 } from '../server/services/notification-engine'
 import { isAuthorizedNotificationSchedulerRequest } from '../server/utils/notification-scheduler-auth'
 import { createServer } from 'node:http'
@@ -19,6 +22,18 @@ assert.equal(normalizeSecondTime('20:30', '21:00'), 20 * 60)
 assert.equal(getDueReminderSequence(19 * 60 + 30, 19 * 60, 19 * 60 + 30), 2)
 assert.equal(getDueReminderSequence(20 * 60 + 30, 20 * 60 + 30, 20 * 60), 1)
 assert.equal(getDueReminderSequence(20 * 60, 20 * 60 + 30, 20 * 60), null)
+assert.equal(
+  wasReminderMissedDuringPause('2026-12-06', 8 * 60, new Date('2026-12-06T01:30:00.000Z')),
+  true,
+)
+assert.equal(
+  wasReminderMissedDuringPause('2026-12-06', 18 * 60, new Date('2026-12-06T01:30:00.000Z')),
+  false,
+)
+assert.equal(
+  wasReminderMissedDuringPause('2026-12-07', 8 * 60, new Date('2026-12-06T01:30:00.000Z')),
+  false,
+)
 assert.equal(isInternalDestination('/fundamental'), true)
 assert.equal(isInternalDestination('/agenda/session?date=2026-12-06&scheduleId=abc'), true)
 assert.equal(isInternalDestination('https://evil.example/path'), false)
@@ -37,6 +52,16 @@ assert.equal(isAuthorizedNotificationSchedulerRequest('Bearer scheduler-secret',
 assert.equal(isAuthorizedNotificationSchedulerRequest('scheduler-secret', 'scheduler-secret'), false)
 assert.equal(isAuthorizedNotificationSchedulerRequest('Bearer wrong-secret', 'scheduler-secret'), false)
 assert.equal(isAuthorizedNotificationSchedulerRequest('Bearer scheduler-secret', undefined), false)
+
+const previousNotificationSetting = process.env.NOTIFICATIONS_ENABLED
+process.env.NOTIFICATIONS_ENABLED = 'false'
+assert.equal(isNotificationSystemEnabled(), false)
+await assert.rejects(sendTestNotification('test-user'), /dijeda sementara/)
+assert.equal(await (await import('../server/services/notification-engine')).getNotificationSystemStatus(), false)
+process.env.NOTIFICATIONS_ENABLED = 'true'
+assert.equal(isNotificationSystemEnabled(), true)
+if (previousNotificationSetting === undefined) delete process.env.NOTIFICATIONS_ENABLED
+else process.env.NOTIFICATIONS_ENABLED = previousNotificationSetting
 
 process.env.CRON_SECRET = 'notification-unit-test-secret'
 const app = createApp()

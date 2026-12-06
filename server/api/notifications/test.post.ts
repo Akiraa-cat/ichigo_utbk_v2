@@ -3,10 +3,13 @@ import { createError, defineEventHandler } from 'h3'
 import { getDatabase } from '../../db'
 import { notificationJobs } from '../../db/schema'
 import { requireAuthSession } from '../../utils/auth-session'
-import { sendTestNotification } from '../../services/notification-engine'
+import { getNotificationSystemStatus, sendTestNotification } from '../../services/notification-engine'
 
 export default defineEventHandler(async (event) => {
   const session = await requireAuthSession(event)
+  if (!await getNotificationSystemStatus()) {
+    throw createError({ statusCode: 503, statusMessage: 'Notifikasi Ichigo sedang dijeda sementara.' })
+  }
   const db = getDatabase()
   const recent = await db.select({ sentAt: notificationJobs.sentAt })
     .from(notificationJobs)

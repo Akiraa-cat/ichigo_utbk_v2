@@ -763,6 +763,8 @@ export const notificationSchedulerState = pgTable('notification_scheduler_state'
   cursorUserId: text('cursor_user_id'),
   leaseToken: text('lease_token'),
   leaseExpiresAt: timestamp('lease_expires_at', { withTimezone: true, mode: 'date' }),
+  pausedAt: timestamp('paused_at', { withTimezone: true, mode: 'date' }),
+  resumedAt: timestamp('resumed_at', { withTimezone: true, mode: 'date' }),
   updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
 })
 

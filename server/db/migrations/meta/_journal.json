@@ -155,6 +155,13 @@
       "when": 1796577600000,
       "tag": "0021_external_notification_scheduler",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1796578800000,
+      "tag": "0022_notification_pause_watermark",
+      "breakpoints": true
     }
   ]
 }

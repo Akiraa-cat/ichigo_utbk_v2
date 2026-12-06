@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { and, asc, eq, gt, inArray, isNull, lt, ne, or } from 'drizzle-orm'
+import { and, asc, eq, gt, inArray, isNull, lt, ne, or, sql } from 'drizzle-orm'
 import * as webpush from 'web-push'
 import type { PushSubscription } from 'web-push'
 import { getDatabase } from '../db'
@@ -26,6 +26,47 @@ export interface NotificationPayload {
   relatedEntityId: string | null
   icon: string
   badge: string
+}
+
+export function isNotificationSystemEnabled() {
+  return process.env.NOTIFICATIONS_ENABLED?.trim().toLowerCase() === 'true'
+}
+
+export function wasReminderMissedDuringPause(
+  reminderDate: string,
+  reminderMinute: number,
+  resumedAt: Date | null,
+) {
+  if (!resumedAt) return false
+  const resumedLocal = localParts('Asia/Jakarta', resumedAt)
+  return resumedLocal.date === reminderDate && reminderMinute < resumedLocal.minute
+}
+
+export async function getNotificationSystemStatus() {
+  if (!isNotificationSystemEnabled()) return false
+  const db = getDatabase()
+  const [state] = await db.select({
+    pausedAt: notificationSchedulerState.pausedAt,
+  }).from(notificationSchedulerState)
+    .where(eq(notificationSchedulerState.stateKey, 'scheduler'))
+  return Boolean(state && !state.pausedAt)
+}
+
+async function isNotificationDispatchAllowed(
+  db: ReturnType<typeof getDatabase>,
+  scheduledFor: Date,
+) {
+  if (!isNotificationSystemEnabled()) return false
+  const [state] = await db.select({
+    pausedAt: notificationSchedulerState.pausedAt,
+    resumedAt: notificationSchedulerState.resumedAt,
+  }).from(notificationSchedulerState)
+    .where(eq(notificationSchedulerState.stateKey, 'scheduler'))
+  return Boolean(
+    state
+    && !state.pausedAt
+    && (!state.resumedAt || scheduledFor.getTime() >= state.resumedAt.getTime()),
+  )
 }
 
 function localParts(timeZone: string, now = new Date()) {
@@ -114,7 +155,8 @@ export function createNotificationIdempotencyKey(
 async function deliverJob(
   db: ReturnType<typeof getDatabase>,
   job: typeof notificationJobs.$inferSelect,
-): Promise<'accepted' | 'failed' | 'skipped'> {
+): Promise<'accepted' | 'failed' | 'skipped' | 'paused'> {
+  if (!await isNotificationDispatchAllowed(db, job.scheduledFor)) return 'paused'
   if (!isInternalDestination(job.destinationUrl)) {
     await db.update(notificationJobs).set({
       deliveryStatus: 'failed',
@@ -160,7 +202,14 @@ async function deliverJob(
     badge: '/icons/icon-192.png',
   }
 
-  const results = await Promise.all(subscriptions.map(async (subscription) => {
+  let accepted = 0
+  let failedResults: Array<{ statusCode: number | null }> = []
+  let invalid = 0
+  for (const subscription of subscriptions) {
+    if (!await isNotificationDispatchAllowed(db, job.scheduledFor)) {
+      if (accepted === 0) return 'paused'
+      break
+    }
     try {
       await webpush.sendNotification({
         endpoint: subscription.endpoint,
@@ -171,19 +220,18 @@ async function deliverJob(
       if (statusCode === 404 || statusCode === 410) {
         await db.delete(pushSubscriptions)
           .where(eq(pushSubscriptions.subscriptionId, subscription.subscriptionId))
-        return { result: 'invalid' as const, statusCode }
+        invalid++
+        continue
       }
-      return { result: 'failed' as const, statusCode: typeof statusCode === 'number' ? statusCode : null }
+      failedResults.push({ statusCode: typeof statusCode === 'number' ? statusCode : null })
+      continue
     }
     await db.update(pushSubscriptions).set({
       lastUsedAt: new Date(),
       updatedAt: new Date(),
     }).where(eq(pushSubscriptions.subscriptionId, subscription.subscriptionId))
-    return { result: 'accepted' as const, statusCode: null }
-  }))
-  const accepted = results.filter(result => result.result === 'accepted').length
-  const failedResults = results.filter(result => result.result === 'failed')
-  const invalid = results.filter(result => result.result === 'invalid').length
+    accepted++
+  }
   const firstProviderStatus = failedResults.find(result => result.statusCode)?.statusCode
 
   const deliveryStatus = accepted > 0 ? 'accepted' : 'failed'
@@ -221,7 +269,8 @@ async function createAndDeliver(
   body: string,
   destinationUrl: string,
   now: Date,
-): Promise<'accepted' | 'failed' | 'skipped' | 'duplicate' | 'deferred'> {
+): Promise<'accepted' | 'failed' | 'skipped' | 'duplicate' | 'deferred' | 'paused'> {
+  if (!await isNotificationDispatchAllowed(db, scheduledFor)) return 'paused'
   if (!isInternalDestination(destinationUrl)) return 'skipped'
   const idempotencyKey = createNotificationIdempotencyKey(userId, type, relatedEntityId, sequence, scheduledFor)
   const [inserted] = await db.insert(notificationJobs).values({
@@ -268,11 +317,33 @@ async function createAndDeliver(
 
 export async function runNotificationScheduler(now = new Date()) {
   const db = getDatabase()
+  if (!isNotificationSystemEnabled()) {
+    await db.update(notificationSchedulerState).set({
+      pausedAt: sql`coalesce(${notificationSchedulerState.pausedAt}, ${now})`,
+      updatedAt: now,
+    }).where(eq(notificationSchedulerState.stateKey, 'scheduler'))
+    return {
+      paused: true,
+      complete: false,
+      evaluated: 0,
+      attempted: 0,
+      providerAccepted: 0,
+      failed: 0,
+      skipped: 0,
+      duplicateOrDeferred: 0,
+    }
+  }
+
   const leaseToken = randomUUID()
   const lease = await db.transaction(async (tx) => {
     const [claimed] = await tx.update(notificationSchedulerState).set({
       leaseToken,
       leaseExpiresAt: new Date(now.getTime() + 25_000),
+      pausedAt: null,
+      resumedAt: sql`case
+        when ${notificationSchedulerState.pausedAt} is not null then ${now}
+        else ${notificationSchedulerState.resumedAt}
+      end`,
       updatedAt: now,
     }).where(and(
       eq(notificationSchedulerState.stateKey, 'scheduler'),
@@ -302,6 +373,7 @@ export async function runNotificationScheduler(now = new Date()) {
     skipped: 0,
     duplicateOrDeferred: 0,
     batchLimitReached: false,
+    paused: false,
   }
   const batchSize = 40
   const preferenceBatchSize = 50
@@ -311,9 +383,10 @@ export async function runNotificationScheduler(now = new Date()) {
     if (result === 'accepted') summary.providerAccepted++
     else if (result === 'failed') summary.failed++
     else if (result === 'skipped') summary.skipped++
+    else if (result === 'paused') summary.paused = true
     else summary.duplicateOrDeferred++
     summary.evaluated++
-    if (result !== 'duplicate' && result !== 'deferred') summary.attempted++
+    if (result !== 'duplicate' && result !== 'deferred' && result !== 'paused') summary.attempted++
   }
 
   let nextCursor = lease.cursorUserId
@@ -340,8 +413,12 @@ export async function runNotificationScheduler(now = new Date()) {
     const preferences = preferenceRows.slice(0, preferenceBatchSize)
     let lastCompletedUserId = nextCursor
     let stoppedMidUser = false
-
     for (const preference of preferences) {
+      if (!await isNotificationDispatchAllowed(db, now)) {
+        summary.paused = true
+        stoppedMidUser = true
+        break
+      }
       if (reachedBatchLimit()) {
         summary.batchLimitReached = true
         break
@@ -372,7 +449,11 @@ export async function runNotificationScheduler(now = new Date()) {
         if (!complete) {
           const firstMinute = minutes(firstTime)
           const secondMinute = minutes(secondTime)
-          const sequence = getDueReminderSequence(local.minute, firstMinute, secondMinute)
+          let sequence = getDueReminderSequence(local.minute, firstMinute, secondMinute)
+          if ((sequence === 1 && wasReminderMissedDuringPause(local.date, firstMinute, lease.resumedAt)) ||
+            (sequence === 2 && wasReminderMissedDuringPause(local.date, secondMinute, lease.resumedAt))) {
+            sequence = null
+          }
           if (sequence === 1) {
             const result = await createAndDeliver(db, preference.userId, 'fundamental_daily', local.date, 1, now,
               'Fundamental Daily menunggumu!',
@@ -387,6 +468,11 @@ export async function runNotificationScheduler(now = new Date()) {
             record(result)
           }
         }
+      }
+
+      if (summary.paused) {
+        stoppedMidUser = true
+        break
       }
 
       if (preference.scheduleEnabled && reachedBatchLimit()) {
@@ -409,6 +495,10 @@ export async function runNotificationScheduler(now = new Date()) {
           ))
 
         for (const row of schedules) {
+          if (summary.paused) {
+            stoppedMidUser = true
+            break
+          }
           if (reachedBatchLimit()) {
             summary.batchLimitReached = true
             stoppedMidUser = true
@@ -420,7 +510,11 @@ export async function runNotificationScheduler(now = new Date()) {
             ? minutes(schedule.scheduledTime.slice(0, 5))
             : minutes(firstTime)
           const secondMinute = minutes(secondTime)
-          const sequence = getDueReminderSequence(local.minute, firstMinute, secondMinute)
+          let sequence = getDueReminderSequence(local.minute, firstMinute, secondMinute)
+          if ((sequence === 1 && wasReminderMissedDuringPause(local.date, firstMinute, lease.resumedAt)) ||
+            (sequence === 2 && wasReminderMissedDuringPause(local.date, secondMinute, lease.resumedAt))) {
+            sequence = null
+          }
           if (sequence === 1) {
             const result = await createAndDeliver(db, preference.userId, 'study_schedule', schedule.scheduleId, 1, now,
               `Waktunya belajar ${title}`,
@@ -442,6 +536,10 @@ export async function runNotificationScheduler(now = new Date()) {
         stoppedMidUser = true
         break
       }
+      if (summary.paused) {
+        stoppedMidUser = true
+        break
+      }
       lastCompletedUserId = preference.userId
     }
 
@@ -455,7 +553,7 @@ export async function runNotificationScheduler(now = new Date()) {
 
     return {
       ...summary,
-      complete: !summary.batchLimitReached && !hasLaterPreferences,
+      complete: !summary.paused && !summary.batchLimitReached && !hasLaterPreferences,
       note: 'providerAccepted menghitung permintaan yang diterima Web Push provider, bukan konfirmasi notifikasi tampil di perangkat.',
     }
   } finally {
@@ -472,6 +570,12 @@ export async function runNotificationScheduler(now = new Date()) {
 }
 
 export async function sendTestNotification(userId: string) {
+  if (!await getNotificationSystemStatus()) {
+    const error = new Error('Notifikasi Ichigo sedang dijeda sementara.')
+    Object.assign(error, { statusCode: 503 })
+    throw error
+  }
+
   const db = getDatabase()
   const [subscription] = await db.select().from(pushSubscriptions)
     .where(eq(pushSubscriptions.userId, userId))
@@ -495,10 +599,15 @@ export async function sendTestNotification(userId: string) {
     badge: '/icons/icon-192.png',
   }
 
+  if (!await isNotificationDispatchAllowed(db, new Date())) {
+    const error = new Error('Notifikasi Ichigo sedang dijeda sementara.')
+    Object.assign(error, { statusCode: 503 })
+    throw error
+  }
   await webpush.sendNotification({
     endpoint: subscription.endpoint,
     keys: { p256dh: subscription.p256dh, auth: subscription.authKey },
-  } as PushSubscription, JSON.stringify(payload))
+  } as PushSubscription, JSON.stringify(payload), { TTL: 60, timeout: 2_000 })
 
   await db.insert(notificationJobs).values({
     jobId,

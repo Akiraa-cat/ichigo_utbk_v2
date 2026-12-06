@@ -35,6 +35,7 @@ const notificationPermission = ref('default')
 const notificationBusy = ref(false)
 const notificationTestBusy = ref(false)
 const notificationTestMessage = ref('')
+const notificationSystemEnabled = ref(false)
 const vapidPublicKey = ref('')
 const notificationSubscriptionCount = ref(0)
 const notificationPreferences = ref({
@@ -136,6 +137,7 @@ async function loadNotificationPreferences() {
       ...notificationPreferences.value,
       ...data.preferences,
     }
+    notificationSystemEnabled.value = data.notificationsEnabled === true
     vapidPublicKey.value = data.vapidPublicKey || ''
     notificationSubscriptionCount.value = data.subscriptions?.length || 0
   } catch (error) {
@@ -263,6 +265,10 @@ async function disableNotifications() {
 }
 
 async function testNotification() {
+  if (!notificationSystemEnabled.value) {
+    notificationTestMessage.value = 'Notifikasi Ichigo sedang dijeda sementara.'
+    return
+  }
   if (notificationTestBusy.value) return
   notificationTestBusy.value = true
   notificationTestMessage.value = ''
@@ -543,6 +549,11 @@ async function deleteAccount() {
         </div>
       </div>
 
+      <div v-if="!notificationSystemEnabled" role="status" class="rounded-lg border border-amber-500/40 bg-amber-50 p-3 text-sm text-amber-950">
+        <p class="font-bold">Notifikasi sedang dijeda</p>
+        <p class="mt-1">Seluruh pengingat sementara dinonaktifkan. Pengaturan dan preferensi notifikasi kamu tetap tersimpan.</p>
+      </div>
+
       <label class="flex items-center justify-between gap-3 rounded-lg border border-ink/15 p-3 text-sm font-bold text-ink">
         Aktifkan notifikasi Ichigo
         <input v-model="notificationPreferences.globalEnabled" type="checkbox" class="h-5 w-5 accent-primary" @change="saveNotificationPreferences(notificationPreferences.globalEnabled)">
@@ -582,7 +593,7 @@ async function deleteAccount() {
         <button type="button" :disabled="notificationBusy" class="min-h-11 rounded-lg border-2 border-ink bg-surface-container px-3 text-xs font-bold uppercase text-ink disabled:opacity-50" @click="disableNotifications">
           <BellOff class="mr-1 inline h-4 w-4" /> Nonaktifkan
         </button>
-        <button type="button" :disabled="notificationTestBusy" class="min-h-11 rounded-lg border-2 border-ink bg-surface px-3 text-xs font-bold uppercase text-ink disabled:opacity-50" @click="testNotification">
+        <button type="button" :disabled="notificationTestBusy || !notificationSystemEnabled" class="min-h-11 rounded-lg border-2 border-ink bg-surface px-3 text-xs font-bold uppercase text-ink disabled:opacity-50" @click="testNotification">
           <LoaderCircle v-if="notificationTestBusy" class="mr-1 inline h-4 w-4 animate-spin" />
           Uji Notifikasi
         </button>
