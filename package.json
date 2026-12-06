@@ -25,6 +25,7 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:check": "tsx scripts/check-database.ts",
+    "db:sync-knowledge-graph": "tsx scripts/sync-knowledge-graph.ts",
     "db:import-education-references": "tsx scripts/import-education-references.ts",
     "db:sync-vocabulary-enrichment": "tsx scripts/sync-vocabulary-enrichment.ts",
     "db:import": "tsx scripts/import-google-sheets.ts"

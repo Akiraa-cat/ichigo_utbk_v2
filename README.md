@@ -44,6 +44,7 @@ Schema and connectivity commands:
 | `npm run db:generate -- --name <name>` | Generate a versioned Drizzle migration |
 | `npm run db:migrate` | Apply committed Drizzle migrations |
 | `npm run db:check` | Verify connection and migration history without printing credentials |
+| `npm run db:sync-knowledge-graph` | Validate and transactionally upsert `docs/nodes_update.json` |
 | `npm run db:sync-vocabulary-enrichment` | Audit enrichment completeness without changing data |
 | `npm run db:sync-vocabulary-enrichment -- --apply` | Resume incremental Gemini enrichment for incomplete English vocabulary |
 | `npm run db:import -- --file <export.xlsx>` | Read-only source audit / import dry run |
@@ -65,6 +66,14 @@ Google Cloud project. The backup is isolated to checkpoint generation and is
 tried only after a primary rate limit, timeout, or server error. A matching
 manual question set is used if both providers are temporarily unavailable.
 
+`docs/nodes_update.json` is the source of truth for Knowledge Graph IDs,
+hierarchy, titles, descriptions, levels, and `is_atom`. Only atom nodes can
+generate Concept Checkpoint questions. After reviewing a source update, apply
+the database migration and run `npm run db:sync-knowledge-graph` against the
+TEST database. The sync validates the complete hierarchy in a transaction,
+upserts by stable node ID, and marks nodes absent from the source as inactive
+instead of deleting them or their learning history.
+
 ## Existing features
 
 - UTBK applications and tryout scores with score reports
@@ -73,6 +82,8 @@ manual question set is used if both providers are temporarily unavailable.
 - Error notes with rich text, tryout references, search, filters, and pagination
 - Personal vocabulary with synonyms, detail/search/filter, alphabet counts,
   pagination, and CSV import
+- Dynamic Knowledge Graph navigation with atom-only Concept Checkpoints and
+  progress aggregated from descendant atoms
 - Materi library with user-created subject folders, structured lessons, AI generation, and version history
 - Shared Kata Baku library with personal mastery filters, flash cards, O/X
   study, searchable word pairs, pair management, and CSV import

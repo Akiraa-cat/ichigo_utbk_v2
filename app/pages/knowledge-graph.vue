@@ -3,6 +3,8 @@ import { ArrowLeft, ChevronsDownUp, ChevronsUpDown, RotateCw, Smartphone, Sparkl
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, type CSSProperties } from 'vue'
 import { useLandscapeOrientation } from '~/composables/useLandscapeOrientation'
 import {
+  getAtomDescendantIds,
+  getKnowledgeGraphBreadcrumb,
   getKnowledgeGraphChildren,
   KNOWLEDGE_GRAPH_EDGES,
   KNOWLEDGE_GRAPH_NODES,
@@ -22,6 +24,7 @@ useHead({
 })
 
 interface PositionedNode extends KnowledgeGraphNode {
+  sourceParentId: string | null
   childIds: string[]
   x: number
   y: number
@@ -100,8 +103,11 @@ const masteryLoadError = ref('')
 const isTouchDevice = ref(false)
 const { session } = useAuthSession()
 const { message: orientationMessage, isLocked: orientationLocked, lockLandscape, restorePortrait } = useLandscapeOrientation()
-const nodes = reactive<PositionedNode[]>(KNOWLEDGE_GRAPH_NODES.map(node => ({
+const VIRTUAL_ROOT_ID = '__ichigo_graph_root__'
+const sourcedNodes: PositionedNode[] = KNOWLEDGE_GRAPH_NODES.map(node => ({
   ...node,
+  sourceParentId: node.parent_id,
+  parent_id: node.parent_id || VIRTUAL_ROOT_ID,
   childIds: getKnowledgeGraphChildren(node.id).map(child => child.id),
   x: 0,
   y: 0,
@@ -109,13 +115,40 @@ const nodes = reactive<PositionedNode[]>(KNOWLEDGE_GRAPH_NODES.map(node => ({
   ty: 0,
   s: 0,
   ts: 0,
-  expanded: node.node_type === 'root',
+  expanded: false,
   placed: false,
   width: 0,
   height: 0,
-})))
+}))
+const rootNode: PositionedNode = {
+  id: VIRTUAL_ROOT_ID,
+  parent_id: null,
+  sourceParentId: null,
+  level: 0,
+  is_atom: false,
+  title: 'ICHIGO',
+  name: 'ICHIGO',
+  slug: VIRTUAL_ROOT_ID,
+  description: 'Pusat navigasi Knowledge Graph Ichigo.',
+  category: 'Pusat',
+  node_type: 'root',
+  source_references: [],
+  verification_status: 'virtual',
+  childIds: KNOWLEDGE_GRAPH_NODES.filter(node => node.parent_id === null).map(node => node.id),
+  x: 0,
+  y: 0,
+  tx: 0,
+  ty: 0,
+  s: 0,
+  ts: 0,
+  expanded: true,
+  placed: false,
+  width: 0,
+  height: 0,
+}
+const nodes = reactive<PositionedNode[]>([rootNode, ...sourcedNodes])
 const nodeById = new Map(nodes.map(node => [node.id, node]))
-const root = nodes.find(node => node.node_type === 'root')!
+const root = nodeById.get(VIRTUAL_ROOT_ID)!
 const primaryNodes = root.childIds
   .map(id => nodeById.get(id))
   .filter((node): node is PositionedNode => Boolean(node))
@@ -126,6 +159,19 @@ const panelCategory = computed(() => {
   const node = selectedNode.value
   if (!node) return ''
   return node.node_type === 'root' ? 'Pusat' : node.category
+})
+const selectedBreadcrumb = computed(() => selectedNode.value && selectedNode.value.id !== VIRTUAL_ROOT_ID
+  ? getKnowledgeGraphBreadcrumb(selectedNode.value.id)
+  : [])
+const selectedProgress = computed(() => {
+  const node = selectedNode.value
+  if (!node || node.id === VIRTUAL_ROOT_ID) return { atomCount: 0, masteredCount: 0, startedCount: 0 }
+  const atomIds = node.is_atom ? [node.id] : getAtomDescendantIds(node.id)
+  return {
+    atomCount: atomIds.length,
+    masteredCount: atomIds.filter(id => nodeMastery.value[id] === 'mastered').length,
+    startedCount: atomIds.filter(id => nodeMastery.value[id] && nodeMastery.value[id] !== 'unlearned').length,
+  }
 })
 const panelRelations = computed(() => {
   const node = selectedNode.value
@@ -210,13 +256,13 @@ function nodeClasses(node: PositionedNode) {
     'node',
     `l${Math.min(node.level - 1, 3)}`,
     `node-type-${node.node_type}`,
-    `node-scope-${node.exam_scope}`,
     {
       hk: node.node_type !== 'root' && node.childIds.length > 0,
       sel: selectedId.value === node.id,
       'is-dragging': draggingCategoryId.value === node.id,
       'is-drag-ready': dragReadyCategoryId.value === node.id,
-      mastered: node.node_type === 'concept' && nodeMastery.value[node.id] === 'mastered',
+      'is-atom': node.is_atom,
+      mastered: node.is_atom && nodeMastery.value[node.id] === 'mastered',
     },
   ]
 }
@@ -266,15 +312,12 @@ function relationEdgeDescription(edge: KnowledgeGraphEdge) {
   return edge.description || relationshipLabel(edge.relationship_type)
 }
 
-function scopeLabel(scope: KnowledgeGraphNode['exam_scope']) {
-  return `[${scope.toUpperCase()}]`
+function scopeLabel(isAtom: boolean) {
+  return isAtom ? 'UNIT PEMBELAJARAN' : 'KATEGORI'
 }
 
-function scopeShortLabel(scope: KnowledgeGraphNode['exam_scope']) {
-  return scope === 'official' ? 'OFF'
-    : scope === 'observed' ? 'OBS'
-      : scope === 'foundational' ? 'FND'
-        : 'ENR'
+function scopeShortLabel(isAtom: boolean) {
+  return isAtom ? 'ATOM' : 'KAT'
 }
 
 function isExternalSource(source: string) {
@@ -842,14 +885,13 @@ function initializeGraph() {
   }
 
   const portrait = !landscapeLayout.value && width < height
-  const radius = [300, 340, 310, 350, 305, 345, 315, 335]
-  const offset = [-8, 6, -5, 9, -7, 5, -9, 7]
+  const radius = Math.max(300, Math.min(width, height) * 0.4)
   root.placed = true
   primaryNodes.forEach((node, index) => {
-    const angle = (-90 + index * 45 + (offset[index] || 0)) * Math.PI / 180
+    const angle = -Math.PI / 2 + index * Math.PI * 2 / primaryNodes.length
     if (!savedCategoryPositions.has(node.id)) {
-      node.tx = Math.cos(angle) * radius[index]! * (portrait ? 0.62 : 1.15)
-      node.ty = Math.sin(angle) * radius[index]! * (portrait ? 1.22 : 0.92)
+      node.tx = Math.cos(angle) * radius * (portrait ? 0.62 : 1.15)
+      node.ty = Math.sin(angle) * radius * (portrait ? 1.22 : 0.92)
     }
     node.placed = true
   })
@@ -993,29 +1035,29 @@ onBeforeUnmount(() => {
         :key="node.id"
         :data-node-id="node.id"
         :data-x="node.expanded ? '1' : '0'"
-        :data-scope="node.exam_scope"
+        :data-is-atom="node.is_atom"
         class="node"
         :class="nodeClasses(node)"
         :style="nodeStyle(node)"
         role="button"
         :tabindex="node.ts ? 0 : -1"
-        :aria-label="`${node.name}, ${scopeLabel(node.exam_scope)}, tingkat ${node.level}${nodeMastery[node.id] === 'mastered' ? ', lulus Concept Checkpoint' : ''}`"
+        :aria-label="`${node.name}, ${scopeLabel(node.is_atom)}, tingkat ${node.level}${nodeMastery[node.id] === 'mastered' ? ', lulus Concept Checkpoint' : ''}`"
         :aria-expanded="node.childIds.length ? node.expanded : undefined"
         @keydown="onNodeKeydown($event, node)"
       >
         <template v-if="node.node_type === 'root'">
           <small>いちご · UTBK</small>
           <b>ICHIGO</b>
-          <small class="node-scope" :title="scopeLabel(node.exam_scope)" :aria-label="scopeLabel(node.exam_scope)">{{ scopeShortLabel(node.exam_scope) }}</small>
+          <small class="node-scope" :title="scopeLabel(node.is_atom)" :aria-label="scopeLabel(node.is_atom)">{{ scopeShortLabel(node.is_atom) }}</small>
         </template>
         <template v-else-if="node.node_type === 'category'">
-          <i class="kj">{{ categoryNumerals[primaryNodes.findIndex(category => category.id === node.id)] }}</i>
+          <i class="kj">{{ categoryNumerals[primaryNodes.findIndex(category => category.id === node.id)] || primaryNodes.findIndex(category => category.id === node.id) + 1 }}</i>
           <span>{{ node.name }}</span>
-          <small class="node-scope" :title="scopeLabel(node.exam_scope)" :aria-label="scopeLabel(node.exam_scope)">{{ scopeShortLabel(node.exam_scope) }}</small>
+          <small class="node-scope" :title="scopeLabel(node.is_atom)" :aria-label="scopeLabel(node.is_atom)">{{ scopeShortLabel(node.is_atom) }}</small>
         </template>
         <template v-else>
           <span>{{ node.name }}</span>
-          <small class="node-scope" :title="scopeLabel(node.exam_scope)" :aria-label="scopeLabel(node.exam_scope)">{{ scopeShortLabel(node.exam_scope) }}</small>
+          <small class="node-scope" :title="scopeLabel(node.is_atom)" :aria-label="scopeLabel(node.is_atom)">{{ scopeShortLabel(node.is_atom) }}</small>
         </template>
         <span
           v-if="node.childIds.length && node.level > 0"
@@ -1126,21 +1168,37 @@ onBeforeUnmount(() => {
         <p v-if="selectedNode.description" class="panel-description">{{ selectedNode.description }}</p>
 
         <div class="panel-metadata">
-          <span class="chip chip-neutral">{{ scopeLabel(selectedNode.exam_scope) }}</span>
-          <span class="chip chip-neutral">{{ selectedNode.node_type }}</span>
-          <span v-if="selectedNode.node_type === 'concept'" class="chip chip-neutral">{{ masteryStatusLabels[nodeMastery[selectedNode.id] || 'unlearned'] }}</span>
+          <span class="chip chip-neutral">{{ scopeLabel(selectedNode.is_atom) }}</span>
+          <span class="chip chip-neutral">{{ selectedNode.is_atom ? 'Unit atom' : 'Kategori' }}</span>
+          <span v-if="selectedNode.is_atom" class="chip chip-neutral">{{ masteryStatusLabels[nodeMastery[selectedNode.id] || 'unlearned'] }}</span>
         </div>
         <p v-if="masteryLoadError" class="panel-description" role="status">{{ masteryLoadError }}</p>
 
-        <div v-if="selectedNode.parent_id" class="panel-parent">
+        <nav v-if="selectedBreadcrumb.length" class="panel-breadcrumb" aria-label="Breadcrumb Knowledge Graph">
+          <button
+            v-for="(breadcrumbNode, index) in selectedBreadcrumb"
+            :key="breadcrumbNode.id"
+            type="button"
+            :aria-current="index === selectedBreadcrumb.length - 1 ? 'page' : undefined"
+            @click="reveal(nodeById.get(breadcrumbNode.id)!)"
+          >
+            {{ breadcrumbNode.title }}
+          </button>
+        </nav>
+
+        <p v-if="!selectedNode.is_atom && selectedNode.id !== VIRTUAL_ROOT_ID" class="panel-description panel-progress">
+          {{ selectedProgress.atomCount }} unit atom · {{ selectedProgress.masteredCount }} terverifikasi · {{ selectedProgress.startedCount }} mulai dipelajari
+        </p>
+
+        <div v-if="selectedNode.sourceParentId" class="panel-parent">
           <span>Bagian dari</span>
-          <button type="button" @click="reveal(nodeById.get(selectedNode.parent_id)!)">
-            {{ nodeById.get(selectedNode.parent_id)?.name }}
+          <button type="button" @click="reveal(nodeById.get(selectedNode.sourceParentId)!)">
+            {{ nodeById.get(selectedNode.sourceParentId)?.name }}
           </button>
         </div>
 
         <template v-if="selectedNode.childIds.length">
-          <p class="panel-section-label">SUBTOPIK</p>
+          <p class="panel-section-label">{{ selectedNode.is_atom ? 'MATERI' : 'ANAK KATEGORI / UNIT' }}</p>
           <div class="panel-chip-list">
             <button
               v-for="childId in selectedNode.childIds"
@@ -1245,7 +1303,7 @@ onBeforeUnmount(() => {
         </div>
 
         <button
-          v-if="selectedNode.childIds.length && selectedNode.node_type !== 'root'"
+          v-if="selectedNode.childIds.length && !selectedNode.is_atom && selectedNode.node_type !== 'root'"
           type="button"
           class="btn panel-toggle"
           :class="{ red: !selectedNode.expanded }"
@@ -1254,7 +1312,7 @@ onBeforeUnmount(() => {
           {{ selectedNode.expanded ? 'Tutup cabang' : 'Buka cabang' }}
         </button>
         <NuxtLink
-          v-if="selectedNode.node_type === 'concept'"
+          v-if="selectedNode.is_atom"
           :to="{ path: '/checkpoint', query: { nodeId: selectedNode.id, returnTo: 'knowledge-graph' } }"
           class="btn panel-toggle red"
         >

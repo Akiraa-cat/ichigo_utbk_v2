@@ -1,3 +1,4 @@
+import 'dotenv/config'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
@@ -22,9 +23,9 @@ process.env.NODE_ENV = 'development'
 const [
   { auth },
   { closeDatabase, getDatabase },
-  { users, conceptCheckpointAttempts, conceptMastery },
+  { users, conceptCheckpointAttempts, conceptMastery, knowledgeGraphNodes },
   { eq, inArray, and },
-  { KNOWLEDGE_GRAPH_NODES },
+  { KNOWLEDGE_GRAPH_NODES, LEGACY_KNOWLEDGE_GRAPH_NODES },
   { INTEGER_ARITHMETIC_CHECKPOINT },
   { default: generateCheckpoint },
   { default: checkpointGet },
@@ -50,13 +51,16 @@ const [
 const suffix = randomUUID().replace(/-/g, '')
 const baseURL = process.env.BETTER_AUTH_URL
 const createdUserIds: string[] = []
+const createdTestNodeIds: string[] = []
 let server: Server | undefined
 let origin = ''
 let forceInvalidGeneration = false
 let aiGenerationCalls = 0
+let delayProviderResponses = false
 let failProviderRequests = false
 let primaryRateLimited = false
 const checkpointProvidersCalled: string[] = []
+const checkpointPrompts: string[] = []
 
 const generatedQuestions = [
   { question: 'Dasar: nilai x?', questionType: 'multiple_choice', options: ['1', '2', '3', '4'].map((text, index) => ({ id: 'ABCD'[index], text })), correctAnswer: 'A', explanation: 'Substitusi menghasilkan x = 1.', difficulty: 'basic', order: 1, topic: 'Konsep dasar', references: [] },
@@ -72,10 +76,13 @@ globalThis.fetch = async (input, init) => {
   if (url.hostname !== 'generativelanguage.googleapis.com') return originalFetch(input, init)
   aiGenerationCalls++
   const providerApiKey = new Headers(init?.headers).get('x-goog-api-key')
+  const requestBody = JSON.parse(String(init?.body)) as { contents?: Array<{ parts?: Array<{ text?: string }> }> }
+  checkpointPrompts.push(requestBody.contents?.[0]?.parts?.[0]?.text || '')
   const provider = providerApiKey === 'checkpoint-api-primary-test-key' ? 'gemini-primary'
     : providerApiKey === 'checkpoint-api-backup-test-key' ? 'gemini-backup'
       : 'unknown'
   checkpointProvidersCalled.push(provider)
+  if (delayProviderResponses) await new Promise(resolve => setTimeout(resolve, 750))
   if (failProviderRequests) return new Response('{}', { status: 503 })
   if (primaryRateLimited && provider === 'gemini-primary') return new Response('{}', { status: 429 })
   return new Response(JSON.stringify({
@@ -154,14 +161,68 @@ async function main() {
 
     const owner = await signup(`checkpoint_${suffix.slice(0, 15)}`)
     const otherUser = await signup(`other_${suffix.slice(0, 18)}`)
-    const nodeId = KNOWLEDGE_GRAPH_NODES.find(node => node.node_type === 'concept'
-      && node.id !== INTEGER_ARITHMETIC_CHECKPOINT.nodeId)?.id
-    assert.ok(nodeId, 'knowledge graph should contain a concept')
+    const legacyNode = LEGACY_KNOWLEDGE_GRAPH_NODES.find(node =>
+      !KNOWLEDGE_GRAPH_NODES.some(current => current.id === node.id))
+    assert.ok(legacyNode, 'legacy graph should retain nodes absent from the current source')
+    const legacyAttemptId = randomUUID()
+    await db.insert(conceptCheckpointAttempts).values({
+      attemptId: legacyAttemptId,
+      userId: owner.id,
+      nodeId: legacyNode.id,
+      contentId: null,
+      provider: 'gemini-primary',
+      model: 'legacy-test-model',
+      questions: generatedQuestions.map((question, index) => ({ ...question, id: `legacy-question-${index}` })),
+      responses: [],
+      correctCount: 0,
+      totalQuestions: 5,
+      status: 'in_progress',
+    })
+    const legacyAttempt = await request(`/api/checkpoints/${legacyAttemptId}`, 'GET', owner.cookie)
+    assert.equal(legacyAttempt.status, 200, 'attempts for IDs absent from the new source must remain readable')
+    assert.equal((await legacyAttempt.json() as { target: { title: string } }).target.title, legacyNode.name)
 
+    const sourceRoot = KNOWLEDGE_GRAPH_NODES.find(node => node.parent_id === null)
+    assert.ok(sourceRoot, 'source Knowledge Graph should contain a root')
+    const nodeId = `test-atom-${suffix}`
+    const nonAtomIds = [2, 3, 4].map(level => `test-category-${level}-${suffix}`)
+    await db.insert(knowledgeGraphNodes).values([
+      {
+        nodeId,
+        parentId: sourceRoot.id,
+        level: 2,
+        isAtom: true,
+        title: 'Integration test atom at level two',
+        description: 'Test-only atom verifying eligibility is controlled by is_atom, not level.',
+        isCurrentSource: true,
+      },
+      ...nonAtomIds.map((id, index) => ({
+        nodeId: id,
+        parentId: index ? nonAtomIds[index - 1]! : sourceRoot.id,
+        level: index + 2,
+        isAtom: false,
+        title: `Integration test non-atom level ${index + 2}`,
+        description: 'Test-only category; even the deepest non-atom cannot generate questions.',
+        isCurrentSource: true,
+      })),
+    ])
+    createdTestNodeIds.push(nodeId, ...nonAtomIds)
+
+    const callsBeforeNonAtom = aiGenerationCalls
+    const rejectedRoot = await request('/api/checkpoints/generate', 'POST', owner.cookie, { nodeId: sourceRoot.id })
+    assert.equal(rejectedRoot.status, 400, 'non-atom source roots must not generate checkpoints')
+    const rejectedDeepestNonAtom = await request('/api/checkpoints/generate', 'POST', owner.cookie, {
+      nodeId: nonAtomIds[2],
+    })
+    assert.equal(rejectedDeepestNonAtom.status, 400, 'a deepest non-atom must still be rejected')
+    assert.equal(aiGenerationCalls, callsBeforeNonAtom, 'non-atom requests must not reach an AI provider')
+
+    delayProviderResponses = true
     const [generated, simultaneousGeneration] = await Promise.all([
       request('/api/checkpoints/generate', 'POST', owner.cookie, { nodeId }),
       request('/api/checkpoints/generate', 'POST', owner.cookie, { nodeId }),
     ])
+    delayProviderResponses = false
     assert.equal(generated.status, 200, `checkpoint generation failed: ${await generated.clone().text()}`)
     assert.equal(simultaneousGeneration.status, 200)
     const created = await generated.json() as {
@@ -182,6 +243,9 @@ async function main() {
     assert.equal(created.provider, 'gemini-primary')
     assert.equal(created.model, 'checkpoint-api-primary-test-model')
     assert.deepEqual(checkpointProvidersCalled, ['gemini-primary'])
+    assert.match(checkpointPrompts[0]!, new RegExp(`"node_id":"${nodeId}"`))
+    assert.match(checkpointPrompts[0]!, /"is_atom":true/)
+    assert.ok(checkpointPrompts[0]!.includes(JSON.stringify(sourceRoot.title)))
     assert.ok(created.questions.every(question => !('correctAnswer' in question) && !('explanation' in question)))
     const callsBeforeDuplicateStart = checkpointProvidersCalled.length
     const duplicateStart = await request('/api/checkpoints/generate', 'POST', owner.cookie, { nodeId })
@@ -496,6 +560,9 @@ async function main() {
     if (originalGeminiEnvironment.backupModel === undefined) delete process.env.GEMINI_BACKUP_MODEL
     else process.env.GEMINI_BACKUP_MODEL = originalGeminiEnvironment.backupModel
     if (server) await new Promise<void>((resolve, reject) => server!.close(error => error ? reject(error) : resolve()))
+    for (const nodeId of [...createdTestNodeIds].reverse()) {
+      await db.delete(knowledgeGraphNodes).where(eq(knowledgeGraphNodes.nodeId, nodeId))
+    }
     if (createdUserIds.length) {
       await db.delete(users).where(inArray(users.id, createdUserIds))
     }

@@ -1,7 +1,7 @@
 export const INTEGER_ARITHMETIC_CHECKPOINT = {
-  nodeId: 'fnd-mat-bil-01-b',
-  title: 'Operasi Aritmetika Bilangan Bulat',
-  description: 'Eksekusi penjumlahan, pengurangan, perkalian, pembagian bilangan bertanda, dan prioritas operasi.',
+  nodeId: 'fnd-mat-01-a',
+  title: 'Operasi Hitung Bilangan Bulat Bertanda & Urutan Operasi',
+  description: 'Aturan tanda penjumlahan, pengurangan, perkalian, pembagian bilangan bulat serta prioritas operasi KABATAKU/PEMDAS.',
   subtopics: [
     'Penjumlahan dan pengurangan bilangan bertanda',
     'Perkalian dan pembagian bilangan bertanda',

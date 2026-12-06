@@ -1,6 +1,9 @@
 import { and, desc, eq, inArray } from 'drizzle-orm'
 import { createError, defineEventHandler, getQuery } from 'h3'
-import { KNOWLEDGE_GRAPH_NODE_BY_ID } from '../../app/data/knowledgeGraph'
+import {
+  KNOWLEDGE_GRAPH_NODE_BY_ID,
+  LEGACY_KNOWLEDGE_GRAPH_NODE_BY_ID,
+} from '../../app/data/knowledgeGraph'
 import { getDatabase } from '../db'
 import { conceptCheckpointAttempts, materiContents } from '../db/schema'
 import { requireAuthSession } from '../utils/auth-session'
@@ -48,11 +51,13 @@ export default defineEventHandler(async (event) => {
     const questions = validateCheckpointQuestions(storedQuestions)
     const responses = parseCheckpointJson<CheckpointResponse[]>(attempt.responses, [])
     const responseByQuestion = new Map(responses.map(response => [response.questionId, response]))
+    const node = attempt.nodeId
+      ? KNOWLEDGE_GRAPH_NODE_BY_ID.get(attempt.nodeId) || LEGACY_KNOWLEDGE_GRAPH_NODE_BY_ID.get(attempt.nodeId)
+      : undefined
     const sourceTitle = attempt.nodeId
-      ? KNOWLEDGE_GRAPH_NODE_BY_ID.get(attempt.nodeId)?.name || 'Knowledge Graph'
+      ? node?.name || 'Knowledge Graph'
       : contentTitles.get(attempt.contentId || '') || 'Materi'
 
-    const node = attempt.nodeId ? KNOWLEDGE_GRAPH_NODE_BY_ID.get(attempt.nodeId) : undefined
     return questions.flatMap((question) => {
       const targetId = attempt.nodeId || attempt.contentId || ''
       const questionKey = `${targetId}:${question.question.normalize('NFC').replace(/\s+/g, ' ').trim()}`

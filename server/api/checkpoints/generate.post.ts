@@ -2,13 +2,14 @@ import { randomUUID } from 'node:crypto'
 import { and, desc, eq, isNull, ne, or } from 'drizzle-orm'
 import { createError, defineEventHandler, readBody } from 'h3'
 import {
-  KNOWLEDGE_GRAPH_NODE_BY_ID,
-} from '../../../app/data/knowledgeGraph'
-import { getDatabase } from '../../db'
+  getDatabase,
+} from '../../db'
 import { conceptCheckpointAttempts, materiContents } from '../../db/schema'
+import { getAtomNodeContext } from '../../services/knowledge-graph'
 import {
   generateCheckpointQuestions,
   type CheckpointGenerationResult,
+  type CheckpointLearningContext,
 } from '../../services/concept-checkpoint-generation'
 import {
   CheckpointGeminiRequestError,
@@ -56,24 +57,23 @@ export default defineEventHandler(async (event) => {
   const db = getDatabase()
   let nodeId: string | null = null
   let contentId: string | null = null
-  let context: { title: string; description: string; references: string[]; material?: unknown }
+  let context: CheckpointLearningContext
 
   if (requestedNodeId !== null) {
-    const node = KNOWLEDGE_GRAPH_NODE_BY_ID.get(requestedNodeId)
-    if (!node || node.node_type !== 'concept') {
-      throw createError({ statusCode: 404, statusMessage: 'Konsep checkpoint tidak ditemukan.' })
-    }
-    nodeId = node.id
-    const parent = node.parent_id ? KNOWLEDGE_GRAPH_NODE_BY_ID.get(node.parent_id) : undefined
+    const nodeContext = await getAtomNodeContext(requestedNodeId)
+    nodeId = nodeContext.node_id
     context = {
-      title: node.name,
-      description: [node.description, parent ? `Bagian dari: ${parent.name}. ${parent.description}` : ''].filter(Boolean).join('\n'),
-      references: node.source_references,
+      title: nodeContext.node_title,
+      description: nodeContext.node_description,
+      references: nodeContext.parent_context.map(parent => parent.title),
       material: {
-        nodeType: node.node_type,
-        category: node.category,
-        examScope: node.exam_scope,
+        node_id: nodeContext.node_id,
+        node_title: nodeContext.node_title,
+        node_description: nodeContext.node_description,
+        parent_context: nodeContext.parent_context,
+        is_atom: nodeContext.is_atom,
       },
+      nodeContext,
     }
   } else if (requestedContentId !== null) {
     const [content] = await db.select().from(materiContents)

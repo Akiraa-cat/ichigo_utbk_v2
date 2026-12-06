@@ -675,6 +675,27 @@ export const fundamentalStreakTransactions = pgTable('fundamental_streak_transac
   index('fundamental_streak_transactions_user_created_idx').on(table.userId, table.createdAt),
 ])
 
+export const knowledgeGraphNodes = pgTable('knowledge_graph_nodes', {
+  nodeId: text('node_id').primaryKey(),
+  parentId: text('parent_id'),
+  level: integer('level').notNull(),
+  isAtom: boolean('is_atom').notNull(),
+  title: text('title').notNull(),
+  description: text('description').notNull(),
+  isCurrentSource: boolean('is_current_source').notNull().default(true),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, table => [
+  foreignKey({
+    name: 'knowledge_graph_nodes_parent_id_fk',
+    columns: [table.parentId],
+    foreignColumns: [table.nodeId],
+  }).onDelete('restrict').onUpdate('cascade'),
+  index('knowledge_graph_nodes_parent_idx').on(table.parentId),
+  index('knowledge_graph_nodes_atom_idx').on(table.isAtom),
+  check('knowledge_graph_nodes_level_chk', sql`${table.level} >= 1`),
+])
+
 export const requestLedger = pgTable('_request_ledger', {
   requestId: text('request_id').primaryKey(),
   action: text('action').notNull(),
@@ -823,6 +844,7 @@ export const schema = {
   materiDrafts,
   conceptCheckpointAttempts,
   conceptMastery,
+  knowledgeGraphNodes,
   fundamentalQuestionPackages,
   fundamentalDailySessions,
   fundamentalDailyResults,

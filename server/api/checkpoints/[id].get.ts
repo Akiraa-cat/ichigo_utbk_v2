@@ -1,6 +1,9 @@
 import { and, eq } from 'drizzle-orm'
 import { createError, defineEventHandler, getRouterParam } from 'h3'
-import { KNOWLEDGE_GRAPH_NODE_BY_ID } from '../../../app/data/knowledgeGraph'
+import {
+  KNOWLEDGE_GRAPH_NODE_BY_ID,
+  LEGACY_KNOWLEDGE_GRAPH_NODE_BY_ID,
+} from '../../../app/data/knowledgeGraph'
 import { getDatabase } from '../../db'
 import { conceptCheckpointAttempts, materiContents } from '../../db/schema'
 import { requireAuthSession } from '../../utils/auth-session'
@@ -25,7 +28,9 @@ export default defineEventHandler(async (event) => {
   const questions = validateCheckpointQuestions(parseCheckpointJson(attempt.questions, null))
   const responses = parseCheckpointJson<CheckpointResponse[]>(attempt.responses, [])
   const responseByQuestion = new Map(responses.map(response => [response.questionId, response]))
-  const node = attempt.nodeId ? KNOWLEDGE_GRAPH_NODE_BY_ID.get(attempt.nodeId) : undefined
+  const node = attempt.nodeId
+    ? KNOWLEDGE_GRAPH_NODE_BY_ID.get(attempt.nodeId) || LEGACY_KNOWLEDGE_GRAPH_NODE_BY_ID.get(attempt.nodeId)
+    : undefined
   const [content] = attempt.contentId
     ? await db.select({ title: materiContents.title }).from(materiContents)
       .where(eq(materiContents.contentId, attempt.contentId)).limit(1)

@@ -9,12 +9,14 @@ import {
   type CheckpointGeminiRequestOptions,
   type CheckpointGeminiProviderName,
 } from './checkpoint-gemini-provider'
+import type { AtomNodeContext } from './knowledge-graph'
 
 export interface CheckpointLearningContext {
   title: string
   description: string
   references: string[]
   material?: unknown
+  nodeContext?: AtomNodeContext
 }
 
 export interface CheckpointGenerationResult {
@@ -42,6 +44,7 @@ function getResponseText(payload: unknown): string {
 
 function buildPrompt(context: CheckpointLearningContext): string {
   const learningContext = JSON.stringify({
+    node_context: context.nodeContext,
     title: context.title,
     description: context.description,
     references: context.references,
@@ -55,6 +58,7 @@ function buildPrompt(context: CheckpointLearningContext): string {
     'Dasar menguji definisi/prinsip inti; Standar UTBK menguji aplikasi; HOTS harus memerlukan analisis atau penalaran lebih dari sekadar narasi panjang.',
     'Setiap soal harus memiliki tepat satu jawaban benar, distraktor masuk akal, penjelasan yang membuktikan kunci, dan tidak duplikat. Pastikan pilihan tidak identik atau ambigu.',
     'Hindari prasyarat yang tidak ada di konteks. Periksa ulang perhitungan, ketunggalan jawaban, kecocokan pembahasan, dan tingkat kesulitan secara internal.',
+    'Jika tersedia node_context, node atom adalah satu-satunya cakupan soal. Gunakan parent_context hanya untuk memahami batas dan konteks, jangan mengambil soal dari atom lain.',
     `Untuk references, gunakan hanya string yang disalin persis dari daftar ini: ${JSON.stringify([context.title, ...context.references])}. Jika tidak ada yang relevan, gunakan array kosong. Jangan membuat referensi baru.`,
     'Untuk ekspresi matematika gunakan LaTeX dengan delimiter \\(...\\) atau \\[...\\], termasuk pecahan, akar, pangkat, dan matriks.',
     'Tambahkan properti diagram hanya jika benar-benar dibutuhkan; diagram harus SVG mandiri dengan viewBox dan tanpa script, style, event, href, atau resource eksternal.',

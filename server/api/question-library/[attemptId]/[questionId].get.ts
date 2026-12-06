@@ -1,6 +1,9 @@
 import { and, eq } from 'drizzle-orm'
 import { createError, defineEventHandler, getRouterParam } from 'h3'
-import { KNOWLEDGE_GRAPH_NODE_BY_ID } from '../../../../app/data/knowledgeGraph'
+import {
+  KNOWLEDGE_GRAPH_NODE_BY_ID,
+  LEGACY_KNOWLEDGE_GRAPH_NODE_BY_ID,
+} from '../../../../app/data/knowledgeGraph'
 import { getDatabase } from '../../../db'
 import { conceptCheckpointAttempts, materiContents } from '../../../db/schema'
 import { parseCheckpointJson, validateCheckpointQuestions } from '../../../utils/concept-checkpoint'
@@ -52,7 +55,9 @@ export default defineEventHandler(async (event) => {
     nodeId: attempt.nodeId,
     contentId: attempt.contentId,
     sourceTitle: attempt.nodeId
-      ? KNOWLEDGE_GRAPH_NODE_BY_ID.get(attempt.nodeId)?.name || 'Knowledge Graph'
+      ? KNOWLEDGE_GRAPH_NODE_BY_ID.get(attempt.nodeId)?.name
+        || LEGACY_KNOWLEDGE_GRAPH_NODE_BY_ID.get(attempt.nodeId)?.name
+        || 'Knowledge Graph'
       : content?.title || 'Materi',
     source: attempt.provider === 'manual' ? 'manual' : 'ai',
     attemptStatus: attempt.status,
